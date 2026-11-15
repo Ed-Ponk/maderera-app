@@ -1,0 +1,608 @@
+%% ============================================================================
+%% ERD — Sistema de inventario maderero
+%% Fase 0 — Entregable 02-erd.mmd
+%%
+%% Leyenda:
+%%   PK = primary key
+%%   FK = foreign key
+%%   UK = unique key (total o parcial, indicado en el comentario)
+%%   Los comentarios entre comillas describen CHECK, índices y defaults.
+%%
+%% Decisiones reflejadas:
+%%   - Stock en tránsito: se deriva de TRANSFER_LINES con status = 'despachada'.
+%%     No existe tabla de tránsito ni sede ficticia.
+%%   - Valores derivados (pie tablar, m³, diferencia de transferencia,
+%%     contadores de importación) NO se persisten.
+%%   - Precio y costo se guardan en PRODUCT_TYPES.price_unit, sin conversión.
+%%   - Las entidades de negocio se desactivan (is_active), nunca se borran.
+%%   - "Por regularizar" se deriva de STOCK_BALANCES.quantity < 0; se cierra con
+%%     cualquier movimiento que deje el saldo en >= 0, incluido un ajuste a cero.
+%%   - btree_gist se crea por migración; Compose y testcontainers fijan
+%%     postgres:16 (PostgreSQL 15+ es el mínimo por NULLS NOT DISTINCT) e incluyen
+%%     el módulo contrib.
+%% ============================================================================
+
+erDiagram
+
+    ROLES {
+        uuid id PK
+        text code UK "not null; check code in dueno, administrativo, ventas, encargado"
+        text name "not null"
+        timestamptz created_at "not null default now()"
+    }
+
+    USERS {
+        uuid id PK
+        uuid role_id FK "not null; roles(id)"
+        text email "not null; unique index lower(email)"
+        text full_name "not null"
+        text password_hash "not null; argon2id"
+        boolean is_active "not null default true"
+        timestamptz deactivated_at "check: is_active = (deactivated_at is null)"
+        uuid deactivated_by FK "users(id)"
+        timestamptz last_login_at
+        timestamptz created_at "not null default now()"
+        timestamptz updated_at "not null default now()"
+    }
+
+    USER_WAREHOUSES {
+        uuid user_id PK "FK users(id); PK compuesta"
+        uuid warehouse_id PK "FK warehouses(id); PK compuesta; index warehouse_id"
+        timestamptz created_at "not null default now()"
+    }
+
+    WAREHOUSES {
+        uuid id PK
+        text code UK "not null"
+        text name "not null"
+        text address
+        boolean allow_negative_stock "not null default false"
+        boolean is_active "not null default true"
+        timestamptz deactivated_at "check: is_active = (deactivated_at is null)"
+        uuid deactivated_by FK "users(id)"
+        timestamptz created_at "not null default now()"
+        timestamptz updated_at "not null default now()"
+    }
+
+    REFRESH_TOKENS {
+        uuid id PK "selector del token"
+        uuid user_id FK "not null; users(id)"
+        text token_hash "not null; argon2id del secreto"
+        timestamptz expires_at "not null; check expires_at > created_at"
+        timestamptz revoked_at
+        uuid replaced_by_token_id FK "refresh_tokens(id)"
+        inet ip
+        text user_agent
+        timestamptz created_at "not null default now()"
+    }
+
+    PRODUCT_TYPES {
+        uuid id PK
+        text code UK "not null"
+        text name "not null"
+        text measure_profile "not null; check in pie_tablar, plancha"
+        text price_unit "not null; check in pie_tablar, plancha, pieza, m3, m2, kg, litro"
+        boolean is_active "not null default true"
+        timestamptz deactivated_at "check: is_active = (deactivated_at is null)"
+        uuid deactivated_by FK "users(id)"
+        timestamptz created_at "not null default now()"
+        timestamptz updated_at "not null default now()"
+    }
+
+    ATTRIBUTE_DEFINITIONS {
+        uuid id PK
+        uuid product_type_id FK "not null; product_types(id)"
+        text code "not null; unique(product_type_id, code)"
+        text label "not null"
+        text data_type "not null; check in texto, numero, enum, booleano"
+        text unit "check in in, ft, mm, cm, m; null si no es numero"
+        text canonical_unit "check in in, ft, mm, cm, m; requerido si data_type = numero"
+        jsonb options "null salvo enum; jsonb_typeof = array"
+        boolean is_required "not null default false"
+        integer sort_order "not null default 0; check >= 0"
+        boolean is_active "not null default true"
+        timestamptz deactivated_at "check: is_active = (deactivated_at is null)"
+        uuid deactivated_by FK "users(id)"
+        timestamptz created_at "not null default now()"
+        timestamptz updated_at "not null default now()"
+    }
+
+    PRODUCTS {
+        uuid id PK
+        uuid product_type_id FK "not null; product_types(id)"
+        text code UK "not null"
+        text name "not null"
+        text description
+        boolean is_active "not null default true"
+        timestamptz deactivated_at "check: is_active = (deactivated_at is null)"
+        uuid deactivated_by FK "users(id)"
+        timestamptz created_at "not null default now()"
+        timestamptz updated_at "not null default now()"
+    }
+
+    VARIANTS {
+        uuid id PK
+        uuid product_id FK "not null; FK compuesta (product_id, product_type_id)"
+        uuid product_type_id FK "not null; FK compuesta (product_id, product_type_id)"
+        jsonb attributes "not null; jsonb_typeof = object; numeros como strings decimales canonicos"
+        text canonical_key "not null; unique(product_type_id, canonical_key)"
+        boolean is_active "not null default true"
+        timestamptz deactivated_at "check: is_active = (deactivated_at is null)"
+        uuid deactivated_by FK "users(id)"
+        timestamptz created_at "not null default now()"
+        timestamptz updated_at "not null default now()"
+    }
+
+    VARIANT_PRICES {
+        uuid id PK
+        uuid variant_id FK "not null; variants(id)"
+        uuid warehouse_id FK "not null; warehouses(id)"
+        numeric price "not null; check >= 0; en product_types.price_unit"
+        timestamptz valid_from "not null default now()"
+        timestamptz valid_to "check: valid_to is null or valid_to > valid_from"
+        uuid created_by FK "users(id)"
+        timestamptz created_at "not null default now()"
+    }
+
+    MOVEMENT_REASONS {
+        uuid id PK
+        text code UK "not null"
+        text name "not null"
+        text kind "not null; check in entrada, salida, ajuste"
+        boolean requires_observation "not null default false"
+        boolean is_active "not null default true"
+        timestamptz deactivated_at "check: is_active = (deactivated_at is null)"
+        uuid deactivated_by FK "users(id)"
+        timestamptz created_at "not null default now()"
+        timestamptz updated_at "not null default now()"
+    }
+
+    MOVEMENT_DOCUMENTS {
+        uuid id PK
+        text type "not null; check in ingreso, salida, ajuste, apertura, corte, inverso, transferencia_despacho, transferencia_recepcion, transferencia_anulacion"
+        uuid warehouse_id FK "not null; warehouses(id)"
+        timestamptz movement_date "not null; inicio del dia America/Lima persistido UTC"
+        uuid created_by FK "not null; users(id)"
+        timestamptz created_at "not null default now()"
+        text observation "obligatoria en stock negativo y ajustes"
+        text reference "referencia libre cliente o guia"
+        text supplier "solo ingreso o apertura"
+        text source_type "not null default manual; valores previstos sin CHECK cerrado: manual, transfer, cut, import, adjustment_request, purchase, sale, return"
+        uuid source_id "check: null si source_type = manual; no null si no"
+        uuid reversal_of_document_id FK "movement_documents(id); solo type = inverso"
+        uuid cut_id "solo type = corte; unique parcial"
+        uuid waste_reason_id FK "movement_reasons(id); solo type = corte; obligatorio si hay merma"
+        text waste_observation "solo type = corte; obligatoria si el motivo lo exige"
+    }
+
+    MOVEMENT_LINES {
+        uuid id PK
+        uuid document_id FK "not null; movement_documents(id)"
+        text document_type "not null; check in ingreso, salida, ajuste, apertura, corte, inverso; FK compuesta con document_id"
+        integer line_number "not null; check > 0; unique(document_id, line_number)"
+        uuid variant_id FK "not null; variants(id)"
+        text direction "not null; check in entrada, salida"
+        integer quantity "not null; check > 0; unidad base de stock (pieza o plancha)"
+        numeric unit_cost "check >= 0; en product_types.price_unit; solo entrada; obligatorio en ingreso de Dueno/Administrativo; opcional en apertura (si NULL, completable una vez en vista 'Apertura sin costo'); NULL en ingreso de Encargado = costo pendiente; opcional en ajuste/corte; en recepcion se resuelve por referencia"
+        uuid source_entry_line_id FK "movement_lines(id); referencia de costo al ingreso original en transferencias"
+        uuid reason_id FK "movement_reasons(id)"
+        text observation "obligatoria si is_below_zero"
+        boolean is_below_zero "not null default false"
+        uuid parent_line_id FK "movement_lines(id); salida original del corte"
+        uuid reversal_of_line_id FK "movement_lines(id); linea original del inverso"
+    }
+
+    MOVEMENT_LINE_COST_ADJUSTMENTS {
+        uuid id PK
+        uuid movement_line_id FK "not null; movement_lines(id); solo lineas de entrada con costo"
+        numeric old_unit_cost "not null; check >= 0; distinto de new_unit_cost"
+        numeric new_unit_cost "not null; check >= 0"
+        text reason "not null"
+        text observation "not null"
+        uuid created_by FK "not null; users(id)"
+        timestamptz created_at "not null default now()"
+        text request_id
+    }
+
+    STOCK_BALANCES {
+        uuid variant_id PK "FK variants(id); PK compuesta"
+        uuid warehouse_id PK "FK warehouses(id); PK compuesta; index warehouse_id"
+        integer quantity "not null default 0; negativo solo si la sede lo permite"
+        timestamptz updated_at "not null default now()"
+    }
+
+    MIN_STOCK {
+        uuid variant_id PK "FK variants(id); PK compuesta"
+        uuid warehouse_id PK "FK warehouses(id); PK compuesta; index warehouse_id"
+        integer min_quantity "not null; check >= 0"
+        uuid created_by FK "users(id)"
+        timestamptz created_at "not null default now()"
+        timestamptz updated_at "not null default now()"
+    }
+
+    ALERTS {
+        uuid id PK
+        text type "not null; check in stock_minimo, stock_negativo, diferencia_transferencia, conciliacion"
+        uuid variant_id FK "variants(id); requerido para stock_minimo y stock_negativo"
+        uuid warehouse_id FK "warehouses(id); requerido para stock_minimo y stock_negativo"
+        text status "not null default abierta; check in abierta, resuelta"
+        text message "not null"
+        jsonb details
+        timestamptz created_at "not null default now()"
+        timestamptz resolved_at "check: abierta => null; resuelta => not null"
+        uuid resolved_by FK "users(id)"
+    }
+
+    IDEMPOTENCY_KEYS {
+        uuid id PK
+        uuid user_id FK "not null; users(id)"
+        text operation "not null"
+        text key "not null; unique(user_id, operation, key)"
+        text request_hash "not null; sha256"
+        integer response_status "not null; check 200..299"
+        jsonb response_body "not null"
+        text resource_type
+        uuid resource_id
+        timestamptz created_at "not null default now()"
+        timestamptz expires_at "not null; check > created_at; index para limpieza"
+    }
+
+    TRANSFERS {
+        uuid id PK
+        text code UK "not null"
+        uuid origin_warehouse_id FK "not null; warehouses(id)"
+        uuid destination_warehouse_id FK "not null; warehouses(id)"
+        text status "not null default despachada; check in despachada, recibida, anulada"
+        uuid dispatch_document_id FK "not null; movement_documents(id)"
+        uuid receive_document_id FK "movement_documents(id)"
+        uuid cancel_document_id FK "movement_documents(id)"
+        timestamptz dispatched_at "not null default now()"
+        timestamptz received_at
+        timestamptz cancelled_at
+        uuid created_by FK "not null; users(id)"
+        uuid received_by FK "users(id)"
+        uuid cancelled_by FK "users(id)"
+        text observation
+        timestamptz created_at "not null default now()"
+    }
+
+    TRANSFER_LINES {
+        uuid id PK
+        uuid transfer_id FK "not null; transfers(id)"
+        integer line_number "not null; check > 0; unique(transfer_id, line_number)"
+        uuid variant_id FK "not null; variants(id)"
+        uuid source_movement_line_id FK "movement_lines(id); referencia al ingreso de origen para resolver costo por referencia"
+        numeric unit_cost "check >= 0; snapshot opcional; el costo efectivo se resuelve por referencia de source_movement_line_id"
+        integer quantity_dispatched "not null; check > 0"
+        integer quantity_received "not null default 0; check >= 0 y <= quantity_dispatched"
+        text difference_reason "check in faltante, danado"
+        text difference_observation
+    }
+
+    IMPORT_BATCHES {
+        uuid id PK
+        uuid warehouse_id FK "not null; warehouses(id)"
+        text status "not null default validando; check in validando, vista_previa, confirmado, fallido, cancelado"
+        text file_name "not null"
+        text file_hash "not null; sha256; unique parcial (warehouse_id, file_hash) where confirmado"
+        date business_date "not null; fecha de Lima para la apertura"
+        uuid movement_document_id FK "movement_documents(id)"
+        uuid created_by FK "not null; users(id)"
+        timestamptz created_at "not null default now()"
+        timestamptz confirmed_at
+        uuid confirmed_by FK "users(id)"
+    }
+
+    IMPORT_BATCH_ROWS {
+        bigserial id PK
+        uuid batch_id FK "not null; import_batches(id) on delete cascade"
+        integer row_number "not null; check > 0; unique(batch_id, row_number)"
+        jsonb raw_data "not null"
+        text status "not null; check in valida, error, importada"
+        text error_message "not null si status = error"
+        uuid variant_id FK "variants(id)"
+        integer quantity "check > 0"
+    }
+
+    AUDIT_LOG {
+        bigserial id PK
+        timestamptz occurred_at "not null default now()"
+        uuid actor_user_id FK "users(id)"
+        text action "not null"
+        text entity_type "not null"
+        uuid entity_id "polimorfico; sin FK"
+        uuid warehouse_id FK "warehouses(id)"
+        jsonb before_data
+        jsonb after_data
+        inet ip
+        text user_agent
+        text request_id
+        jsonb metadata
+    }
+
+    OUTBOX {
+        bigserial id PK
+        text event_type "not null"
+        text aggregate_type "not null"
+        uuid aggregate_id "not null; polimorfico; sin FK"
+        jsonb payload "not null"
+        text status "not null default pendiente; check in pendiente, procesando, procesado, fallido"
+        integer attempts "not null default 0; check >= 0"
+        timestamptz available_at "not null default now()"
+        timestamptz processed_at
+        text last_error
+        timestamptz created_at "not null default now()"
+    }
+
+    %% ------------------------------------------------------------------------
+    %% Relaciones principales
+    %% ------------------------------------------------------------------------
+
+    ROLES ||--o{ USERS : "role_id"
+    USERS ||--o{ USER_WAREHOUSES : "user_id"
+    WAREHOUSES ||--o{ USER_WAREHOUSES : "warehouse_id"
+    USERS ||--o{ REFRESH_TOKENS : "user_id"
+    REFRESH_TOKENS ||--o| REFRESH_TOKENS : "replaced_by_token_id"
+
+    PRODUCT_TYPES ||--o{ ATTRIBUTE_DEFINITIONS : "product_type_id"
+    PRODUCT_TYPES ||--o{ PRODUCTS : "product_type_id"
+    PRODUCTS ||--o{ VARIANTS : "product_id"
+    PRODUCT_TYPES ||--o{ VARIANTS : "product_type_id"
+
+    VARIANTS ||--o{ VARIANT_PRICES : "variant_id"
+    WAREHOUSES ||--o{ VARIANT_PRICES : "warehouse_id"
+    VARIANTS ||--o{ STOCK_BALANCES : "variant_id"
+    WAREHOUSES ||--o{ STOCK_BALANCES : "warehouse_id"
+    VARIANTS ||--o{ MIN_STOCK : "variant_id"
+    WAREHOUSES ||--o{ MIN_STOCK : "warehouse_id"
+
+    WAREHOUSES ||--o{ MOVEMENT_DOCUMENTS : "warehouse_id"
+    USERS ||--o{ MOVEMENT_DOCUMENTS : "created_by"
+    MOVEMENT_DOCUMENTS ||--o{ MOVEMENT_LINES : "document_id"
+    VARIANTS ||--o{ MOVEMENT_LINES : "variant_id"
+    MOVEMENT_REASONS ||--o{ MOVEMENT_LINES : "reason_id"
+    MOVEMENT_REASONS ||--o{ MOVEMENT_DOCUMENTS : "waste_reason_id"
+    MOVEMENT_LINES ||--o{ MOVEMENT_LINES : "parent_line_id"
+    MOVEMENT_LINES ||--o| MOVEMENT_LINES : "reversal_of_line_id"
+    MOVEMENT_LINES ||--o{ MOVEMENT_LINES : "source_entry_line_id"
+    MOVEMENT_DOCUMENTS ||--o| MOVEMENT_DOCUMENTS : "reversal_of_document_id"
+    MOVEMENT_LINES ||--o{ MOVEMENT_LINE_COST_ADJUSTMENTS : "movement_line_id"
+    USERS ||--o{ MOVEMENT_LINE_COST_ADJUSTMENTS : "created_by"
+
+    WAREHOUSES ||--o{ TRANSFERS : "origin_warehouse_id"
+    WAREHOUSES ||--o{ TRANSFERS : "destination_warehouse_id"
+    MOVEMENT_DOCUMENTS ||--|| TRANSFERS : "dispatch_document_id"
+    MOVEMENT_DOCUMENTS ||--o| TRANSFERS : "receive_document_id"
+    MOVEMENT_DOCUMENTS ||--o| TRANSFERS : "cancel_document_id"
+    USERS ||--o{ TRANSFERS : "created_by"
+    USERS |o--o{ TRANSFERS : "received_by"
+    USERS |o--o{ TRANSFERS : "cancelled_by"
+    TRANSFERS ||--o{ TRANSFER_LINES : "transfer_id"
+    VARIANTS ||--o{ TRANSFER_LINES : "variant_id"
+    MOVEMENT_LINES ||--o{ TRANSFER_LINES : "source_movement_line_id"
+
+    WAREHOUSES ||--o{ IMPORT_BATCHES : "warehouse_id"
+    MOVEMENT_DOCUMENTS ||--o| IMPORT_BATCHES : "movement_document_id"
+    USERS ||--o{ IMPORT_BATCHES : "created_by"
+    USERS |o--o{ IMPORT_BATCHES : "confirmed_by"
+    IMPORT_BATCHES ||--o{ IMPORT_BATCH_ROWS : "batch_id"
+    VARIANTS ||--o{ IMPORT_BATCH_ROWS : "variant_id"
+
+    VARIANTS |o--o{ ALERTS : "variant_id"
+    WAREHOUSES |o--o{ ALERTS : "warehouse_id"
+    USERS |o--o{ ALERTS : "resolved_by"
+
+    USERS ||--o{ IDEMPOTENCY_KEYS : "user_id"
+
+    USERS |o--o{ AUDIT_LOG : "actor_user_id"
+    WAREHOUSES |o--o{ AUDIT_LOG : "warehouse_id"
+
+    USERS |o--o{ USERS : "deactivated_by"
+    USERS |o--o{ WAREHOUSES : "deactivated_by"
+    USERS |o--o{ PRODUCT_TYPES : "deactivated_by"
+    USERS |o--o{ ATTRIBUTE_DEFINITIONS : "deactivated_by"
+    USERS |o--o{ PRODUCTS : "deactivated_by"
+    USERS |o--o{ VARIANTS : "deactivated_by"
+    USERS |o--o{ MOVEMENT_REASONS : "deactivated_by"
+
+%% ============================================================================
+%% CHECK e índices relevantes por tabla
+%% (los comentarios de arriba resumen lo principal; aquí queda el detalle)
+%% ============================================================================
+%%
+%% ROLES
+%%   UK (code)
+%%
+%% USERS
+%%   UK lower(email)
+%%   CHECK (is_active = (deactivated_at IS NULL))
+%%
+%% USER_WAREHOUSES
+%%   PK (user_id, warehouse_id)
+%%   INDEX (warehouse_id)
+%%
+%% WAREHOUSES
+%%   UK (code)
+%%   CHECK (is_active = (deactivated_at IS NULL))
+%%
+%% REFRESH_TOKENS
+%%   CHECK (expires_at > created_at)
+%%   INDEX (user_id, expires_at)
+%%
+%% PRODUCT_TYPES
+%%   UK (code)
+%%   CHECK (measure_profile IN ('pie_tablar','plancha'))
+%%   CHECK (price_unit IN ('pie_tablar','plancha','pieza','m3','m2','kg','litro'))
+%%   CHECK (is_active = (deactivated_at IS NULL))
+%%
+%% ATTRIBUTE_DEFINITIONS
+%%   UK (product_type_id, code)
+%%   CHECK (data_type <> 'numero' OR canonical_unit IS NOT NULL)
+%%   CHECK (data_type = 'enum' OR options IS NULL)
+%%   CHECK (data_type <> 'enum' OR jsonb_typeof(options) = 'array')
+%%   CHECK (unit IS NULL OR data_type = 'numero')
+%%   CHECK (sort_order >= 0)
+%%   CHECK (is_active = (deactivated_at IS NULL))
+%%   INDEX (product_type_id, sort_order)
+%%
+%% PRODUCTS
+%%   UK (code)
+%%   UK (id, product_type_id) para FK compuesta desde VARIANTS
+%%   CHECK (is_active = (deactivated_at IS NULL))
+%%   INDEX (product_type_id)
+%%
+%% VARIANTS
+%%   FK (product_id, product_type_id) REFERENCES PRODUCTS(id, product_type_id)
+%%   UK (product_type_id, canonical_key)
+%%   CHECK (jsonb_typeof(attributes) = 'object')
+%%   CHECK (length(canonical_key) > 0)
+%%   CHECK (is_active = (deactivated_at IS NULL))
+%%   INDEX (product_id)
+%%
+%% VARIANT_PRICES
+%%   CHECK (price >= 0)
+%%   CHECK (valid_to IS NULL OR valid_to > valid_from)
+%%   UNIQUE PARCIAL (variant_id, warehouse_id) WHERE valid_to IS NULL
+%%   EXCLUDE USING gist (variant_id WITH =, warehouse_id WITH =, tstzrange(valid_from, valid_to, '[)') WITH &&)
+%%   Requiere btree_gist: CREATE EXTENSION IF NOT EXISTS btree_gist; en migración.
+%%   La imagen postgres:16 de Compose y testcontainers incluye contrib.
+%%   INDEX (variant_id, warehouse_id, valid_from DESC)
+%%
+%% MOVEMENT_REASONS
+%%   UK (code)
+%%   CHECK (kind IN ('entrada','salida','ajuste'))
+%%   CHECK (is_active = (deactivated_at IS NULL))
+%%
+%% MOVEMENT_DOCUMENTS
+%%   CHECK (type IN ('ingreso','salida','ajuste','apertura','corte','inverso','transferencia_despacho','transferencia_recepcion','transferencia_anulacion'))
+%%   CHECK ((source_type = 'manual' AND source_id IS NULL) OR (source_type <> 'manual' AND source_id IS NOT NULL))
+%%   CHECK ((type = 'corte' AND cut_id IS NOT NULL) OR (type <> 'corte' AND cut_id IS NULL))
+%%   CHECK ((type = 'inverso' AND reversal_of_document_id IS NOT NULL) OR (type <> 'inverso' AND reversal_of_document_id IS NULL))
+%%   CHECK (reversal_of_document_id IS NULL OR reversal_of_document_id <> id)
+%%   CHECK (supplier IS NULL OR type IN ('ingreso','apertura'))
+%%   CHECK (waste_reason_id IS NULL OR type = 'corte')
+%%   CHECK (waste_observation IS NULL OR (type = 'corte' AND waste_reason_id IS NOT NULL))
+%%   UNIQUE PARCIAL (cut_id) WHERE cut_id IS NOT NULL
+%%   INDEX (warehouse_id, movement_date)
+%%   INDEX (movement_date)
+%%   INDEX (source_type, source_id)
+%%   INDEX PARCIAL (reversal_of_document_id) WHERE reversal_of_document_id IS NOT NULL
+%%
+%% MOVEMENT_LINES
+%%   UK (document_id, line_number)
+%%   FK compuesta (document_id, document_type) REFERENCES MOVEMENT_DOCUMENTS(id, type)
+%%   CHECK (line_number > 0)
+%%   CHECK (quantity > 0)
+%%   CHECK (unit_cost IS NULL OR unit_cost >= 0)
+%%   CHECK (is_below_zero = false OR observation IS NOT NULL)
+%%   CHECK (unit_cost IS NULL OR direction = 'entrada')
+%%   CHECK (parent_line_id IS NULL OR parent_line_id <> id)
+%%   CHECK (reversal_of_line_id IS NULL OR reversal_of_line_id <> id)
+%%   CHECK (source_entry_line_id IS NULL OR source_entry_line_id <> id)
+%%   INDEX (variant_id)
+%%   INDEX PARCIAL (parent_line_id) WHERE parent_line_id IS NOT NULL
+%%   INDEX PARCIAL (reversal_of_line_id) WHERE reversal_of_line_id IS NOT NULL
+%%   INDEX PARCIAL (source_entry_line_id) WHERE source_entry_line_id IS NOT NULL
+%%   INDEX PARCIAL (document_id, variant_id) WHERE document_type = 'ingreso' AND unit_cost IS NULL AND direction = 'entrada' AND source_entry_line_id IS NULL
+%%   INDEX PARCIAL (document_id, variant_id) WHERE document_type = 'apertura' AND unit_cost IS NULL AND direction = 'entrada'
+%%   Inmutable en cantidad, sede, variante y motivo; unit_cost es el unico campo completable una sola vez desde NULL.
+%%   "Costo pendiente" = estrictamente document_type = 'ingreso' AND unit_cost IS NULL AND direction = 'entrada' AND source_entry_line_id IS NULL.
+%%   Apertura: unit_cost es opcional; si queda NULL, es completable una sola vez y va a la vista "Apertura sin costo" (NO a ingresos pendientes).
+%%   Ajustes, cortes y recepciones de transferencia NO generan pendientes.
+%%   Permiso "salida_sin_stock": requerido cuando salida deja stock < 0 (Dueno, Admin, Ventas; NO Encargado).
+%%   Transferencias: bloqueo FOR UPDATE en transiciones (despacho, recepcion, anulacion) previene condiciones de carrera.
+%%   Transferencias: el costo se resuelve por referencia de source_movement_line_id (origen) y source_entry_line_id (recepcion);
+%%   completar el costo en el ingreso original lo resuelve automaticamente en toda la cadena sin clonar NULLs estaticos.
+%%   unit_cost obligatorio en ingreso de Dueno/Administrativo; opcional en apertura y ajuste/corte;
+%%   en ingreso de Encargado se omite y queda NULL (costo pendiente).
+%%   cost_pending es derivado; no hay columna fisica.
+%%   unit_cost se completa una sola vez desde NULL; luego solo se corrige con
+%%   MOVEMENT_LINE_COST_ADJUSTMENTS (append-only), sin editar la linea.
+%%
+%% MOVEMENT_LINE_COST_ADJUSTMENTS
+%%   Append-only: el rol de la aplicacion solo tiene INSERT y SELECT.
+%%   CHECK (old_unit_cost >= 0)
+%%   CHECK (new_unit_cost >= 0)
+%%   CHECK (old_unit_cost <> new_unit_cost)
+%%   INDEX (movement_line_id, created_at DESC, id DESC)
+%%   Solo sobre lineas de entrada con unit_cost IS NOT NULL.
+%%   Costo efectivo = ultimo new_unit_cost; si no hay ajustes, movement_lines.unit_cost.
+%%   No cambia stock ni crea movimientos; se audita como movement_line.cost_adjusted.
+%%
+%% STOCK_BALANCES
+%%   PK (variant_id, warehouse_id)
+%%   INDEX (warehouse_id)
+%%   La negatividad se valida en el caso de uso contra WAREHOUSES.allow_negative_stock.
+%%
+%% MIN_STOCK
+%%   PK (variant_id, warehouse_id)
+%%   CHECK (min_quantity >= 0)
+%%   INDEX (warehouse_id)
+%%
+%% ALERTS
+%%   CHECK (type IN ('stock_minimo','stock_negativo','diferencia_transferencia','conciliacion'))
+%%   CHECK (status IN ('abierta','resuelta'))
+%%   CHECK ((status = 'abierta' AND resolved_at IS NULL AND resolved_by IS NULL) OR (status = 'resuelta' AND resolved_at IS NOT NULL))
+%%   CHECK (type NOT IN ('stock_minimo','stock_negativo') OR (variant_id IS NOT NULL AND warehouse_id IS NOT NULL))
+%%   UNIQUE PARCIAL (type, variant_id, warehouse_id) NULLS NOT DISTINCT WHERE status = 'abierta'
+%%   INDEX (status, created_at)
+%%   INDEX (warehouse_id, status)
+%%
+%% IDEMPOTENCY_KEYS
+%%   UK (user_id, operation, key)
+%%   CHECK (response_status >= 200 AND response_status < 300)
+%%   CHECK (expires_at > created_at)
+%%   INDEX (expires_at)
+%%   INDEX (resource_type, resource_id)
+%%
+%% TRANSFERS
+%%   UK (code)
+%%   CHECK (origin_warehouse_id <> destination_warehouse_id)
+%%   CHECK despachada: receive_document_id, cancel_document_id, received_at, cancelled_at, received_by, cancelled_by IS NULL
+%%   CHECK recibida: received_at, receive_document_id, received_by NOT NULL; cancel_* IS NULL
+%%   CHECK anulada: cancelled_at, cancel_document_id, cancelled_by NOT NULL; receive_* IS NULL
+%%   INDEX (destination_warehouse_id, status)
+%%   INDEX (origin_warehouse_id, status)
+%%   INDEX (status, dispatched_at)
+%%
+%% TRANSFER_LINES
+%%   UK (transfer_id, line_number)
+%%   CHECK (quantity_dispatched > 0)
+%%   CHECK (quantity_received >= 0 AND quantity_received <= quantity_dispatched)
+%%   CHECK ((quantity_received = quantity_dispatched AND difference_reason IS NULL AND difference_observation IS NULL) OR (quantity_received < quantity_dispatched AND difference_reason IS NOT NULL))
+%%   CHECK (unit_cost IS NULL OR unit_cost >= 0)
+%%   INDEX (variant_id)
+%%   unit_cost es costo de referencia del despacho; la recepcion lo hereda;
+%%   no es costo promedio.
+%%   No se guarda difference_quantity; se deriva.
+%%
+%% IMPORT_BATCHES
+%%   CHECK (status IN ('validando','vista_previa','confirmado','fallido','cancelado'))
+%%   CHECK ((status = 'confirmado' AND confirmed_at IS NOT NULL AND confirmed_by IS NOT NULL AND movement_document_id IS NOT NULL) OR (status <> 'confirmado'))
+%%   UNIQUE PARCIAL (warehouse_id, file_hash) WHERE status = 'confirmado'
+%%   INDEX (warehouse_id, created_at)
+%%   INDEX PARCIAL (status) WHERE status IN ('validando','vista_previa')
+%%   Una variante no puede tener mas de una linea de apertura en la misma sede;
+%%   el batch se rechaza completo. Sin reemplazo.
+%%   No se guardan contadores; se derivan de IMPORT_BATCH_ROWS.
+%%
+%% IMPORT_BATCH_ROWS
+%%   UK (batch_id, row_number)
+%%   CHECK (row_number > 0)
+%%   CHECK ((status = 'error' AND error_message IS NOT NULL) OR (status <> 'error' AND error_message IS NULL))
+%%   CHECK (status <> 'importada' OR (variant_id IS NOT NULL AND quantity IS NOT NULL))
+%%   INDEX (batch_id, status)
+%%
+%% AUDIT_LOG
+%%   Append-only: el rol de la aplicacion solo tiene INSERT y SELECT.
+%%   Acciones de costo: movement_line.cost_completed y movement_line.cost_adjusted.
+%%   INDEX (occurred_at DESC)
+%%   INDEX (entity_type, entity_id, occurred_at DESC)
+%%   INDEX (actor_user_id, occurred_at DESC)
+%%
+%% OUTBOX
+%%   CHECK (status IN ('pendiente','procesando','procesado','fallido'))
+%%   CHECK (attempts >= 0)
+%%   CHECK ((status = 'procesado' AND processed_at IS NOT NULL) OR (status <> 'procesado' AND processed_at IS NULL))
+%%   INDEX PARCIAL (status, available_at) WHERE status IN ('pendiente','fallido')
+%%   INDEX (aggregate_type, aggregate_id)
