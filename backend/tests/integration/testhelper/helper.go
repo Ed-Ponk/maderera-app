@@ -66,8 +66,9 @@ func SetupTestEnv(t *testing.T) *TestEnv {
 	identityMod.RegisterRoutes(server.Router)
 
 	authMW := middleware.RequireAuth(cfg.JWTSecret, identityMod.UserRepo)
+	pwdMW := middleware.RequirePasswordChangeCleared()
 	healthMod := health.New(pool)
-	healthMod.RegisterRoutes(server.Router, authMW)
+	healthMod.RegisterRoutes(server.Router, authMW, pwdMW)
 
 	return &TestEnv{
 		Ctx:      ctx,

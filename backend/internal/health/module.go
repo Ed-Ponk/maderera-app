@@ -27,10 +27,16 @@ func New(pool *pgxpool.Pool) *Module {
 	}
 }
 
-func (m *Module) RegisterRoutes(r chi.Router, authMW func(http.Handler) http.Handler) {
+func (m *Module) RegisterRoutes(r chi.Router, authMW func(http.Handler) http.Handler, pwdMW func(http.Handler) http.Handler) {
 	m.Handler.RegisterRoutes(r)
 
 	if authMW != nil {
-		r.With(authMW).Get("/api/v1/health/details", m.DetailsHandler.HealthDetails)
+		r.Group(func(protected chi.Router) {
+			protected.Use(authMW)
+			if pwdMW != nil {
+				protected.Use(pwdMW)
+			}
+			protected.Get("/api/v1/health/details", m.DetailsHandler.HealthDetails)
+		})
 	}
 }

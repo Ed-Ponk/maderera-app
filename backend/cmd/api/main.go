@@ -97,7 +97,8 @@ func main() {
 	}
 
 	healthMod := health.New(pool)
-	healthMod.RegisterRoutes(server.Router, authMW)
+	pwdMW := middleware.RequirePasswordChangeCleared()
+	healthMod.RegisterRoutes(server.Router, authMW, pwdMW)
 
 	logger.Info("Maderera San Judas Tadeo API lista", slog.String("addr", cfg.Address()))
 	if err := server.Start(); err != nil {
