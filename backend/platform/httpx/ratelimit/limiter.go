@@ -63,8 +63,7 @@ func (r *MemoryRateLimiter) Check(key string) (bool, time.Duration) {
 // Regla progresiva por (email + IP):
 // - 1 a 4 fallos: sin retardo (0s)
 // - 5 fallos: retardo progresivo de 2 segundos
-// - 6 fallos: retardo progresivo de 5 segundos
-// - 7+ fallos: bloqueo duro de 15 minutos (429 Too Many Requests)
+// - 6+ fallos: bloqueo duro de 15 minutos (429 Too Many Requests)
 func (r *MemoryRateLimiter) RecordFailure(key string) (bool, time.Duration) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -91,11 +90,9 @@ func (r *MemoryRateLimiter) RecordFailure(key string) (bool, time.Duration) {
 	entry.failures++
 	entry.lastFail = now
 
-	if entry.failures >= 7 {
+	if entry.failures >= 6 {
 		entry.lockUntil = now.Add(15 * time.Minute)
 		return true, 15 * time.Minute
-	} else if entry.failures == 6 {
-		return false, 5 * time.Second
 	} else if entry.failures == 5 {
 		return false, 2 * time.Second
 	}

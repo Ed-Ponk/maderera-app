@@ -1,0 +1,81 @@
+package testhelper
+
+import (
+	"context"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"maderera/backend/internal/health"
+	"maderera/backend/internal/identity"
+	"maderera/backend/platform/config"
+	"maderera/backend/platform/httpx"
+	"maderera/backend/platform/httpx/middleware"
+	"maderera/backend/platform/logging"
+	"maderera/backend/tests/integration/testdb"
+)
+
+const DefaultTestSecret = "test_secret_key_with_at_least_32_characters_1234567890"
+
+type TestEnv struct {
+	Ctx      context.Context
+	DB       *testdb.TestDatabase
+	Pool     *pgxpool.Pool
+	Config   *config.Config
+	Identity *identity.Module
+	Health   *health.Module
+	Router   http.Handler
+}
+
+func SetupTestEnv(t *testing.T) *TestEnv {
+	t.Helper()
+	ctx := context.Background()
+
+	testDB, err := testdb.SetupPostgres(ctx)
+	if err != nil {
+		t.Skipf("Omitiendo prueba de integracion (Docker daemon no accesible): %v", err)
+		return nil
+	}
+	t.Cleanup(func() {
+		_ = testDB.Container.Terminate(ctx)
+	})
+
+	pool, err := pgxpool.New(ctx, testDB.DatabaseURLApp)
+	if err != nil {
+		t.Fatalf("error conectando como maderera_app: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Close()
+	})
+
+	cfg := &config.Config{
+		Environment:        "test",
+		JWTSecret:          DefaultTestSecret,
+		CookieSecure:       false,
+		RefreshGracePeriod: 10 * time.Second,
+		AllowedOrigins:     []string{"http://localhost:4200", "http://127.0.0.1:8080"},
+		TrustedProxies:     []string{"127.0.0.1/32", "192.0.2.1/32"},
+	}
+
+	logger := logging.Setup("test")
+	server := httpx.NewServer("0", logger)
+
+	identityMod := identity.New(pool, cfg)
+	identityMod.RegisterRoutes(server.Router)
+
+	authMW := middleware.RequireAuth(cfg.JWTSecret, identityMod.UserRepo)
+	healthMod := health.New(pool)
+	healthMod.RegisterRoutes(server.Router, authMW)
+
+	return &TestEnv{
+		Ctx:      ctx,
+		DB:       testDB,
+		Pool:     pool,
+		Config:   cfg,
+		Identity: identityMod,
+		Health:   healthMod,
+		Router:   server.Router,
+	}
+}

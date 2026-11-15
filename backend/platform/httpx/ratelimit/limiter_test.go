@@ -25,16 +25,10 @@ func TestMemoryRateLimiter_ProgressiveDelayAndLockout(t *testing.T) {
 		t.Errorf("5to intento esperaba delay=2s, obtuvo=%v, locked=%v", delay, locked)
 	}
 
-	// 6to intento: 5s demora
-	locked, delay = limiter.RecordFailure(key)
-	if locked || delay != 5*time.Second {
-		t.Errorf("6to intento esperaba delay=5s, obtuvo=%v, locked=%v", delay, locked)
-	}
-
-	// 7mo intento: bloqueo duro (15 minutos)
+	// 6to intento: bloqueo duro (15 minutos)
 	locked, delay = limiter.RecordFailure(key)
 	if !locked || delay <= 0 {
-		t.Errorf("7mo intento debio bloquear por 15 minutos, obtuvo locked=%v, delay=%v", locked, delay)
+		t.Errorf("6to intento debio bloquear por 15 minutos, obtuvo locked=%v, delay=%v", locked, delay)
 	}
 
 	// Comprobar con Check()
