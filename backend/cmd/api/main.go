@@ -1,0 +1,75 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	migrations "maderera/backend/db/migrations"
+	"maderera/backend/internal/health"
+	"maderera/backend/platform/config"
+	"maderera/backend/platform/db"
+	"maderera/backend/platform/httpx"
+	"maderera/backend/platform/logging"
+)
+
+func main() {
+	migrateOnly := flag.Bool("migrate-only", false, "Ejecuta unicamente las migraciones de base de datos y finaliza")
+	flag.Parse()
+
+	cfg, err := config.Load()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error cargando configuracion: %v\n", err)
+		os.Exit(1)
+	}
+
+	logger := logging.Setup(cfg.Environment)
+
+	// Caso de ejecucion exclusiva para servicio de migraciones (rol maderera_migrator)
+	if *migrateOnly {
+		if cfg.DatabaseURLMigrator == "" {
+			logger.Error("DATABASE_URL_MIGRATOR es requerida para ejecutar migraciones")
+			os.Exit(1)
+		}
+		logger.Info("Iniciando ejecucion de migraciones de base de datos...")
+		if err := db.RunMigrations(cfg.DatabaseURLMigrator, migrations.FS); err != nil {
+			logger.Error("Fallo critico al aplicar migraciones", slog.Any("error", err))
+			os.Exit(1)
+		}
+		logger.Info("Migraciones aplicadas exitosamente.")
+		os.Exit(0)
+	}
+
+	// Servidor normal de aplicacion
+	ctx := context.Background()
+	var pool *pgxpool.Pool
+
+	if cfg.DatabaseURL != "" {
+		p, err := db.NewPool(ctx, cfg.DatabaseURL)
+		if err != nil {
+			logger.Warn("No se pudo conectar inmediatamente a la base de datos", slog.Any("error", err))
+		} else {
+			pool = p
+			defer pool.Close()
+			logger.Info("Pool de conexiones a PostgreSQL inicializado exitosamente.")
+		}
+	} else {
+		logger.Warn("DATABASE_URL no configurada. El servicio iniciara en modo degradado.")
+	}
+
+	server := httpx.NewServer(cfg.HTTPPort, logger)
+
+	// Inicializacion de modulos
+	healthMod := health.New(pool)
+	healthMod.RegisterRoutes(server.Router)
+
+	logger.Info("Maderera San Judas Tadeo API lista", slog.String("port", cfg.HTTPPort))
+	if err := server.Start(); err != nil {
+		logger.Error("Error al detener servidor HTTP", slog.Any("error", err))
+		os.Exit(1)
+	}
+}
