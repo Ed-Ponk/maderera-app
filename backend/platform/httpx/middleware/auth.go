@@ -7,7 +7,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"maderera/backend/internal/identity/repositories"
 	"maderera/backend/platform/auth"
 	apperrors "maderera/backend/platform/errors"
 	"maderera/backend/platform/httpx/response"
@@ -16,6 +15,20 @@ import (
 const (
 	ActorContextKey contextKey = "actor"
 )
+
+type SessionUser struct {
+	ID                 uuid.UUID
+	Email              string
+	RoleID             string
+	IsActive           bool
+	MustChangePassword bool
+	TokenVersion       int
+}
+
+type UserLookup interface {
+	GetSessionUser(ctx context.Context, id uuid.UUID) (*SessionUser, error)
+	GetUserWarehouses(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error)
+}
 
 type Actor struct {
 	UserID             uuid.UUID   `json:"user_id"`
@@ -32,7 +45,7 @@ func ActorFromContext(ctx context.Context) *Actor {
 	return nil
 }
 
-func RequireAuth(jwtSecret string, userRepo repositories.UserRepository) func(http.Handler) http.Handler {
+func RequireAuth(jwtSecret string, userLookup UserLookup) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			authHeader := r.Header.Get("Authorization")
@@ -48,8 +61,13 @@ func RequireAuth(jwtSecret string, userRepo repositories.UserRepository) func(ht
 				return
 			}
 
+			if userLookup == nil {
+				response.Error(w, r, apperrors.New(apperrors.CodeInternalError))
+				return
+			}
+
 			// Verificacion en tiempo real contra base de datos (<0.2 ms)
-			user, err := userRepo.GetByID(r.Context(), claims.UserID)
+			user, err := userLookup.GetSessionUser(r.Context(), claims.UserID)
 			if err != nil || user == nil {
 				response.Error(w, r, apperrors.New(apperrors.CodeUnauthenticated))
 				return
@@ -68,7 +86,7 @@ func RequireAuth(jwtSecret string, userRepo repositories.UserRepository) func(ht
 			}
 
 			// Cargar sedes frescas asignadas
-			warehouseIDs, _ := userRepo.GetUserWarehouses(r.Context(), user.ID)
+			warehouseIDs, _ := userLookup.GetUserWarehouses(r.Context(), user.ID)
 
 			actor := &Actor{
 				UserID:             user.ID,

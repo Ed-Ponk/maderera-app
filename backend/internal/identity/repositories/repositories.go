@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"maderera/backend/internal/identity/domain"
+	"maderera/backend/platform/httpx/middleware"
 )
 
 type DBTX interface {
@@ -26,6 +27,7 @@ type DBTX interface {
 
 type UserRepository interface {
 	GetByID(ctx context.Context, id uuid.UUID) (*domain.User, error)
+	GetSessionUser(ctx context.Context, id uuid.UUID) (*middleware.SessionUser, error)
 	GetByEmail(ctx context.Context, email string) (*domain.User, error)
 	Count(ctx context.Context) (int, error)
 	Create(ctx context.Context, user *domain.User) error
@@ -41,6 +43,21 @@ type pgxUserRepository struct {
 
 func NewUserRepository(pool *pgxpool.Pool) UserRepository {
 	return &pgxUserRepository{pool: pool}
+}
+
+func (r *pgxUserRepository) GetSessionUser(ctx context.Context, id uuid.UUID) (*middleware.SessionUser, error) {
+	u, err := r.GetByID(ctx, id)
+	if err != nil || u == nil {
+		return nil, err
+	}
+	return &middleware.SessionUser{
+		ID:                 u.ID,
+		Email:              u.Email,
+		RoleID:             u.RoleID,
+		IsActive:           u.IsActive,
+		MustChangePassword: u.MustChangePassword,
+		TokenVersion:       u.TokenVersion,
+	}, nil
 }
 
 func (r *pgxUserRepository) GetByID(ctx context.Context, id uuid.UUID) (*domain.User, error) {

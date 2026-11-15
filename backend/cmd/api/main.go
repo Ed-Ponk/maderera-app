@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -12,10 +13,10 @@ import (
 	migrations "maderera/backend/db/migrations"
 	"maderera/backend/internal/health"
 	"maderera/backend/internal/identity"
-	"maderera/backend/internal/identity/repositories"
 	"maderera/backend/platform/config"
 	"maderera/backend/platform/db"
 	"maderera/backend/platform/httpx"
+	"maderera/backend/platform/httpx/middleware"
 	"maderera/backend/platform/logging"
 )
 
@@ -83,10 +84,11 @@ func main() {
 
 	// Inicializacion de modulos
 	var identityMod *identity.Module
-	var userRepo repositories.UserRepository
+	var authMW func(http.Handler) http.Handler
 	if pool != nil {
 		identityMod = identity.New(pool, cfg)
-		userRepo = identityMod.UserRepo
+		authMW = middleware.RequireAuth(cfg.JWTSecret, identityMod.UserRepo)
+
 		// Siembra automatica del Dueno inicial en primer inicio (solo si tabla users esta vacia)
 		if err := identityMod.BootstrapOwnerUC.Execute(ctx, cfg.InitialOwnerEmail, cfg.InitialOwnerPassword); err != nil {
 			logger.Warn("Advertencia en siembra de dueno inicial", slog.Any("error", err))
@@ -94,8 +96,8 @@ func main() {
 		identityMod.RegisterRoutes(server.Router)
 	}
 
-	healthMod := health.New(pool, userRepo, cfg.JWTSecret)
-	healthMod.RegisterRoutes(server.Router)
+	healthMod := health.New(pool)
+	healthMod.RegisterRoutes(server.Router, authMW)
 
 	logger.Info("Maderera San Judas Tadeo API lista", slog.String("addr", cfg.Address()))
 	if err := server.Start(); err != nil {
