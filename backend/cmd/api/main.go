@@ -11,6 +11,8 @@ import (
 
 	migrations "maderera/backend/db/migrations"
 	"maderera/backend/internal/health"
+	"maderera/backend/internal/identity"
+	"maderera/backend/internal/identity/repositories"
 	"maderera/backend/platform/config"
 	"maderera/backend/platform/db"
 	"maderera/backend/platform/httpx"
@@ -19,6 +21,7 @@ import (
 
 func main() {
 	migrateOnly := flag.Bool("migrate-only", false, "Ejecuta unicamente las migraciones de base de datos y finaliza")
+	recoverOwner := flag.String("recover-owner", "", "Genera una contrasena temporal de emergencia para el dueno y finaliza")
 	flag.Parse()
 
 	cfg, err := config.Load()
@@ -44,7 +47,6 @@ func main() {
 		os.Exit(0)
 	}
 
-	// Servidor normal de aplicacion
 	ctx := context.Background()
 	var pool *pgxpool.Pool
 
@@ -61,10 +63,38 @@ func main() {
 		logger.Warn("DATABASE_URL no configurada. El servicio iniciara en modo degradado.")
 	}
 
+	// Caso comando administrativo CLI: Recuperacion de emergencia del Dueno
+	if *recoverOwner != "" {
+		if pool == nil {
+			logger.Error("Conexion a base de datos requerida para --recover-owner")
+			os.Exit(1)
+		}
+		identityMod := identity.New(pool, cfg)
+		tempPass, err := identityMod.RecoverOwnerUC.Execute(ctx, *recoverOwner)
+		if err != nil {
+			logger.Error("Fallo en recuperacion de emergencia del dueno", slog.Any("error", err))
+			os.Exit(1)
+		}
+		fmt.Printf("Contraseña temporal generada para Dueño (%s): %s\n", *recoverOwner, tempPass)
+		os.Exit(0)
+	}
+
 	server := httpx.NewServer(cfg.Address(), logger)
 
 	// Inicializacion de modulos
-	healthMod := health.New(pool)
+	var identityMod *identity.Module
+	var userRepo repositories.UserRepository
+	if pool != nil {
+		identityMod = identity.New(pool, cfg)
+		userRepo = identityMod.UserRepo
+		// Siembra automatica del Dueno inicial en primer inicio (solo si tabla users esta vacia)
+		if err := identityMod.BootstrapOwnerUC.Execute(ctx, cfg.InitialOwnerEmail, cfg.InitialOwnerPassword); err != nil {
+			logger.Warn("Advertencia en siembra de dueno inicial", slog.Any("error", err))
+		}
+		identityMod.RegisterRoutes(server.Router)
+	}
+
+	healthMod := health.New(pool, userRepo, cfg.JWTSecret)
 	healthMod.RegisterRoutes(server.Router)
 
 	logger.Info("Maderera San Judas Tadeo API lista", slog.String("addr", cfg.Address()))
