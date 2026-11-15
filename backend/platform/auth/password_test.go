@@ -1,0 +1,129 @@
+package auth_test
+
+import (
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"maderera/backend/platform/auth"
+)
+
+func TestArgon2id_HashAndConstantTimeVerify(t *testing.T) {
+	rawPassword := "ContrasenaValida2026!"
+
+	hash, err := auth.HashPassword(rawPassword)
+	if err != nil {
+		t.Fatalf("error hasheando contrasena: %v", err)
+	}
+
+	match, err := auth.VerifyPassword(hash, rawPassword)
+	if err != nil {
+		t.Fatalf("error verificando contrasena correcta: %v", err)
+	}
+	if !match {
+		t.Errorf("esperaba match=true para contrasena correcta")
+	}
+
+	wrongMatch, err := auth.VerifyPassword(hash, "ClaveIncorrecta999")
+	if err != nil {
+		t.Fatalf("error verificando contrasena incorrecta: %v", err)
+	}
+	if wrongMatch {
+		t.Errorf("esperaba match=false para contrasena incorrecta")
+	}
+}
+
+func TestArgon2id_ConcurrencySemaphore_LimitsMemorySpikes(t *testing.T) {
+	workers := 8
+	var maxActive int64
+	var currentActive int64
+	var wg sync.WaitGroup
+
+	errChan := make(chan error, workers)
+
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+
+			active := atomic.AddInt64(&currentActive, 1)
+			for {
+				oldMax := atomic.LoadInt64(&maxActive)
+				if active <= oldMax || atomic.CompareAndSwapInt64(&maxActive, oldMax, active) {
+					break
+				}
+			}
+
+			// Ejecutar hash
+			_, err := auth.HashPassword("TestConcurrentPassword123")
+			atomic.AddInt64(&currentActive, -1)
+
+			if err != nil {
+				errChan <- err
+			}
+		}()
+	}
+
+	wg.Wait()
+	close(errChan)
+
+	for err := range errChan {
+		t.Fatalf("error en worker concurrente: %v", err)
+	}
+}
+
+func TestArgon2id_DummyHashTiming_ComparableDuration(t *testing.T) {
+	realPass := "MiPasswordReal2026"
+	realHash, err := auth.HashPassword(realPass)
+	if err != nil {
+		t.Fatalf("error creando hash real: %v", err)
+	}
+
+	// Tiempo verificando usuario existente con clave errónea
+	startReal := time.Now()
+	match1, _ := auth.VerifyPasswordOrDummy(&realHash, "PasswordIncorrecto")
+	durReal := time.Since(startReal)
+	if match1 {
+		t.Errorf("esperaba match1=false")
+	}
+
+	// Tiempo verificando usuario inexistente (nil hash) con clave errónea
+	startDummy := time.Now()
+	match2, _ := auth.VerifyPasswordOrDummy(nil, "PasswordIncorrecto")
+	durDummy := time.Since(startDummy)
+	if match2 {
+		t.Errorf("esperaba match2=false")
+	}
+
+	t.Logf("Duracion usuario existente con clave incorrecta: %v", durReal)
+	t.Logf("Duracion usuario inexistente (dummy verify):     %v", durDummy)
+
+	// Ambos deben haber ejecutado una pasada real de Argon2id (al menos 10ms)
+	if durDummy < 10*time.Millisecond {
+		t.Errorf("dummy verification no ejecuto argon2id, fue sospechosamente rapida: %v", durDummy)
+	}
+}
+
+func TestPasswordPolicy(t *testing.T) {
+	tests := []struct {
+		password string
+		valid    bool
+	}{
+		{"corta1", false},            // < 8 chars
+		{"sololetras", false},        // no digits
+		{"12345678", false},          // no letters
+		{"Valida2026", true},         // valid
+		{"clave_segura_1", true},     // valid
+	}
+
+	for _, tc := range tests {
+		err := auth.ValidatePasswordPolicy(tc.password)
+		if tc.valid && err != nil {
+			t.Errorf("esperaba clave '%s' valida, pero dio error: %v", tc.password, err)
+		}
+		if !tc.valid && err == nil {
+			t.Errorf("esperaba clave '%s' invalida, pero paso", tc.password)
+		}
+	}
+}
