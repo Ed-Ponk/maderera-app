@@ -6,11 +6,22 @@ import (
 	"net/url"
 )
 
+const ExampleJWTSecret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
 func (c *Config) Validate() error {
 	var errs []error
 
 	if c.HTTPPort == "" {
 		errs = append(errs, errors.New("HTTP_PORT no puede estar vacio"))
+	}
+
+	// Validacion estricta de JWT_SECRET en todos los entornos
+	if c.JWTSecret == "" {
+		errs = append(errs, errors.New("JWT_SECRET no puede estar vacio"))
+	} else if len(c.JWTSecret) < 32 {
+		errs = append(errs, errors.New("JWT_SECRET debe tener al menos 32 caracteres"))
+	} else if c.JWTSecret == ExampleJWTSecret {
+		errs = append(errs, errors.New("JWT_SECRET no puede ser igual al valor de ejemplo predeterminado"))
 	}
 
 	// Validacion de consistencia entre DB_APP_PASSWORD y DATABASE_URL
@@ -34,9 +45,6 @@ func (c *Config) Validate() error {
 	if c.Environment == "production" {
 		if c.DatabaseURL == "" {
 			errs = append(errs, errors.New("DATABASE_URL es requerida en produccion"))
-		}
-		if c.JWTSecret == "" || len(c.JWTSecret) < 32 {
-			errs = append(errs, errors.New("JWT_SECRET debe tener al menos 32 caracteres en produccion"))
 		}
 	}
 

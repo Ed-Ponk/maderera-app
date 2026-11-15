@@ -3,7 +3,9 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 )
 
 type Config struct {
@@ -21,14 +23,33 @@ type Config struct {
 	DatabaseURL          string
 	DatabaseURLMigrator  string
 	JWTSecret            string
+	CookieSecure         bool
+	RefreshGracePeriod   time.Duration
+	AllowedOrigins       []string
 	TrustedProxies       []string
 	InitialOwnerEmail    string
 	InitialOwnerPassword string
 }
 
 func Load() (*Config, error) {
+	env := getEnv("ENVIRONMENT", "development")
+	defaultCookieSecure := env == "production"
+	cookieSecure := defaultCookieSecure
+	if val := os.Getenv("COOKIE_SECURE"); val != "" {
+		if parsed, err := strconv.ParseBool(val); err == nil {
+			cookieSecure = parsed
+		}
+	}
+
+	gracePeriod := 10 * time.Second
+	if val := os.Getenv("REFRESH_GRACE_PERIOD"); val != "" {
+		if parsed, err := time.ParseDuration(val); err == nil {
+			gracePeriod = parsed
+		}
+	}
+
 	cfg := &Config{
-		Environment:          getEnv("ENVIRONMENT", "development"),
+		Environment:          env,
 		HTTPHost:             getEnv("HTTP_HOST", "127.0.0.1"),
 		HTTPPort:             getEnv("HTTP_PORT", "8080"),
 		DBHost:               getEnv("DB_HOST", "127.0.0.1"),
@@ -42,8 +63,18 @@ func Load() (*Config, error) {
 		DatabaseURL:          os.Getenv("DATABASE_URL"),
 		DatabaseURLMigrator:  os.Getenv("DATABASE_URL_MIGRATOR"),
 		JWTSecret:            os.Getenv("JWT_SECRET"),
+		CookieSecure:         cookieSecure,
+		RefreshGracePeriod:   gracePeriod,
 		InitialOwnerEmail:    getEnv("INITIAL_OWNER_EMAIL", "dueno@madererasjt.pe"),
 		InitialOwnerPassword: os.Getenv("INITIAL_OWNER_PASSWORD"),
+	}
+
+	originsStr := getEnv("ALLOWED_ORIGINS", "http://localhost:4200,http://127.0.0.1:4200,http://127.0.0.1:8080")
+	for _, origin := range strings.Split(originsStr, ",") {
+		trimmed := strings.TrimSpace(origin)
+		if trimmed != "" {
+			cfg.AllowedOrigins = append(cfg.AllowedOrigins, trimmed)
+		}
 	}
 
 	// Construcción automática de cadenas de conexión si no fueron provistas manualmente

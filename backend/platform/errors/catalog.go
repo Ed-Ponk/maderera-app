@@ -36,6 +36,18 @@ var catalog = map[Code]ErrorDefinition{
 		HTTPStatus: http.StatusUnauthorized,
 		Message:    "La sesión ha sido revocada. Inicie sesión nuevamente.",
 	},
+	CodePasswordChangeRequired: {
+		HTTPStatus: http.StatusForbidden,
+		Message:    "Debe cambiar su contraseña antes de continuar.",
+	},
+	CodeTokenReused: {
+		HTTPStatus: http.StatusUnauthorized,
+		Message:    "Se detectó un intento de reutilización de token. Sesión invalidada por seguridad.",
+	},
+	CodeInvalidOrigin: {
+		HTTPStatus: http.StatusForbidden,
+		Message:    "Origen de petición no autorizado.",
+	},
 	CodeTooManyRequests: {
 		HTTPStatus: http.StatusTooManyRequests,
 		Message:    "Demasiados intentos. Por favor espere unos momentos.",
