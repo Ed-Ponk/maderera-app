@@ -1,0 +1,90 @@
+version: "2"
+
+sql:
+  - name: identity
+    schema: db/migrations
+    queries: db/queries/identity
+    gen:
+      go:
+        package: identitydb
+        out: internal/identity/repositories/sqlc
+        sql_package: pgx/v5
+        emit_json_tags: false
+        emit_prepared_queries: true
+
+  - name: warehouses
+    schema: db/migrations
+    queries: db/queries/warehouses
+    gen:
+      go:
+        package: warehousesdb
+        out: internal/warehouses/repositories/sqlc
+        sql_package: pgx/v5
+        emit_json_tags: false
+        emit_prepared_queries: true
+
+  - name: catalog
+    schema: db/migrations
+    queries: db/queries/catalog
+    gen:
+      go:
+        package: catalogdb
+        out: internal/catalog/repositories/sqlc
+        sql_package: pgx/v5
+        emit_json_tags: false
+        emit_prepared_queries: true
+
+  - name: inventory
+    schema: db/migrations
+    queries: db/queries/inventory
+    gen:
+      go:
+        package: inventorydb
+        out: internal/inventory/repositories/sqlc
+        sql_package: pgx/v5
+        emit_json_tags: false
+        emit_prepared_queries: true
+
+  - name: transfers
+    schema: db/migrations
+    queries: db/queries/transfers
+    gen:
+      go:
+        package: transfersdb
+        out: internal/transfers/repositories/sqlc
+        sql_package: pgx/v5
+        emit_json_tags: false
+        emit_prepared_queries: true
+
+  - name: imports
+    schema: db/migrations
+    queries: db/queries/imports
+    gen:
+      go:
+        package: importsdb
+        out: internal/imports/repositories/sqlc
+        sql_package: pgx/v5
+        emit_json_tags: false
+        emit_prepared_queries: true
+
+  - name: notifications
+    schema: db/migrations
+    queries: db/queries/notifications
+    gen:
+      go:
+        package: notificationsdb
+        out: internal/notifications/repositories/sqlc
+        sql_package: pgx/v5
+        emit_json_tags: false
+        emit_prepared_queries: true
+
+  - name: audit
+    schema: db/migrations
+    queries: db/queries/audit
+    gen:
+      go:
+        package: auditdb
+        out: internal/audit/repositories/sqlc
+        sql_package: pgx/v5
+        emit_json_tags: false
+        emit_prepared_queries: true

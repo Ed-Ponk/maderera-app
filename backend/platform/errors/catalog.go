@@ -1,0 +1,103 @@
+package apperrors
+
+import "net/http"
+
+type ErrorDefinition struct {
+	HTTPStatus int
+	Message    string
+}
+
+var catalog = map[Code]ErrorDefinition{
+	CodeInternalError: {
+		HTTPStatus: http.StatusInternalServerError,
+		Message:    "Ocurrió un error interno en el servidor. Por favor, reintente.",
+	},
+	CodeInvalidInput: {
+		HTTPStatus: http.StatusBadRequest,
+		Message:    "Los datos proporcionados son inválidos o están incompletos.",
+	},
+	CodeUnauthenticated: {
+		HTTPStatus: http.StatusUnauthorized,
+		Message:    "Credenciales incorrectas o sesión no iniciada.",
+	},
+	CodePermissionDenied: {
+		HTTPStatus: http.StatusForbidden,
+		Message:    "No tienes autorización para realizar esta acción.",
+	},
+	CodeWarehouseOutOfScope: {
+		HTTPStatus: http.StatusForbidden,
+		Message:    "No tienes acceso a la sede seleccionada.",
+	},
+	CodeUserInactive: {
+		HTTPStatus: http.StatusUnauthorized,
+		Message:    "El usuario se encuentra inactivo. Contacte al Dueño.",
+	},
+	CodeSessionRevoked: {
+		HTTPStatus: http.StatusUnauthorized,
+		Message:    "La sesión ha sido revocada. Inicie sesión nuevamente.",
+	},
+	CodeTooManyRequests: {
+		HTTPStatus: http.StatusTooManyRequests,
+		Message:    "Demasiados intentos. Por favor espere unos momentos.",
+	},
+	CodeInsufficientStock: {
+		HTTPStatus: http.StatusUnprocessableEntity,
+		Message:    "Stock insuficiente para completar la salida.",
+	},
+	CodeNegativeStockForbidden: {
+		HTTPStatus: http.StatusForbidden,
+		Message:    "No tienes autorización para registrar salidas sin stock disponible.",
+	},
+	CodeCostAlreadyCompleted: {
+		HTTPStatus: http.StatusConflict,
+		Message:    "El costo unitario de esta línea ya fue completado previamente.",
+	},
+	CodeCostCompletionForbidden: {
+		HTTPStatus: http.StatusForbidden,
+		Message:    "Solo el Dueño o Administrativo pueden completar costos pendientes.",
+	},
+	CodeCostAdjustmentForbidden: {
+		HTTPStatus: http.StatusForbidden,
+		Message:    "Solo el Dueño o Administrativo pueden ajustar costos.",
+	},
+	CodeCostNotCompletable: {
+		HTTPStatus: http.StatusUnprocessableEntity,
+		Message:    "La línea no corresponde a un ingreso o apertura con costo pendiente.",
+	},
+	CodeTransferAlreadyProcessed: {
+		HTTPStatus: http.StatusConflict,
+		Message:    "La transferencia ya fue procesada o anulada por otro usuario.",
+	},
+	CodeIdempotencyHashMismatch: {
+		HTTPStatus: http.StatusConflict,
+		Message:    "La clave de idempotencia fue reutilizada con una petición distinta.",
+	},
+	CodeNotFound: {
+		HTTPStatus: http.StatusNotFound,
+		Message:    "El recurso solicitado no fue encontrado.",
+	},
+	CodeDatabaseError: {
+		HTTPStatus: http.StatusInternalServerError,
+		Message:    "Error de comunicación con la base de datos.",
+	},
+}
+
+func New(code Code) *DomainError {
+	def, ok := catalog[code]
+	if !ok {
+		def = catalog[CodeInternalError]
+	}
+	return &DomainError{
+		Code:       code,
+		HTTPStatus: def.HTTPStatus,
+		Message:    def.Message,
+	}
+}
+
+func NewWithMessage(code Code, message string) *DomainError {
+	err := New(code)
+	if message != "" {
+		err.Message = message
+	}
+	return err
+}
