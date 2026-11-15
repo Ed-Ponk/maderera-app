@@ -3,6 +3,7 @@ package httpx
 import (
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -16,7 +17,11 @@ type Server struct {
 	logger *slog.Logger
 }
 
-func NewServer(port string, logger *slog.Logger) *Server {
+func NewServer(addr string, logger *slog.Logger) *Server {
+	if !strings.Contains(addr, ":") {
+		addr = ":" + addr
+	}
+
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
@@ -24,7 +29,7 @@ func NewServer(port string, logger *slog.Logger) *Server {
 	r.Use(middleware.Logging(logger))
 
 	srv := &http.Server{
-		Addr:         ":" + port,
+		Addr:         addr,
 		Handler:      r,
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,

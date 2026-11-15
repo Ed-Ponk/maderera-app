@@ -26,6 +26,8 @@ cd maderera-app
 # Copia la plantilla de entorno para desarrollo local
 cp .env.example .env
 ```
+> [!NOTE]
+> En `.env`, las variables `DATABASE_URL` y `DATABASE_URL_MIGRATOR` pueden dejarse vacías; el backend las construye automáticamente a partir de `DB_*`, evitando discrepancias de contraseñas. Puedes validar tu archivo en cualquier momento con `make check-env`.
 
 ### Paso 2: Levantar la Base de Datos PostgreSQL 16
 Inicia el contenedor de PostgreSQL 16 con la extensión `btree_gist` y los roles de usuario:
@@ -41,12 +43,12 @@ make migrate
 ```
 
 ### Paso 4: Iniciar la API Backend en Go
-En una terminal, arranca el servidor HTTP en el puerto `8080`:
+En una terminal, arranca el servidor HTTP (escuchando en `127.0.0.1:8080`):
 ```bash
 make run-api
 ```
 *Verás el mensaje:*  
-`{"level":"INFO","msg":"Maderera San Judas Tadeo API lista","port":"8080"}`.
+`{"level":"INFO","msg":"Maderera San Judas Tadeo API lista","addr":"127.0.0.1:8080"}`.
 
 ### Paso 5: Iniciar el Frontend Angular en Modo Desarrollo
 En otra terminal, instala dependencias e inicia el servidor de desarrollo de Angular (puerto `4200`):
@@ -60,17 +62,57 @@ make run-web
 
 ---
 
-## 3. Cómo Verificar el Estado de Salud del Sistema
+## 3. Comandos Útiles y Gestión de Base de Datos
 
-### Desde el Navegador Web (Recomendado)
+### Reiniciar la Base de Datos (`make reset-db`)
+> [!IMPORTANT]
+> **Cambio de contraseñas en `.env`:**  
+> Los scripts de `/docker-entrypoint-initdb.d/` (como la creación de roles) solo se ejecutan cuando el volumen de PostgreSQL se crea por primera vez. Si cambias contraseñas o variables en `.env`, debes reiniciar el volumen de desarrollo con:
+> ```bash
+> make reset-db
+> ```
+> Este comando ejecuta `down -v`, levanta una instancia limpia de PostgreSQL, espera a que esté saludable (`healthy`) y aplica automáticamente las migraciones (`make migrate`).
+
+---
+
+## 4. Seguridad de Red y Verificación de Puertos
+
+- **En desarrollo:**
+  - PostgreSQL se publica **exclusivamente en `127.0.0.1:5432`** (definido en `deploy/compose.dev.yml`).
+  - La API de Go escucha **exclusivamente en `127.0.0.1:8080`** (configurable con `HTTP_HOST` y `HTTP_PORT`).
+- **En producción:**
+  - La base de datos PostgreSQL **nunca publica puertos al exterior** (no existe mapeo de puertos hacia el host; comunicación interna en red Docker `backend_net`).
+  - Únicamente el proxy Caddy publica puertos `80` y `443`.
+
+### Comando de Verificación de Puertos (Linux)
+Para comprobar que ningún puerto esté expuesto públicamente a la red local o a internet:
+```bash
+ss -tlnp | grep -E ':(5432|8080)'
+```
+**Salida esperada en desarrollo:**  
+Ambos servicios deben figurar vinculados únicamente a `127.0.0.1` (loopback):
+```text
+LISTEN 0 128 127.0.0.1:8080 0.0.0.0:*
+LISTEN 0 128 127.0.0.1:5432 0.0.0.0:*
+```
+*(Bajo ninguna circunstancia debe figurar `0.0.0.0:5432` ni `:::5432`)*.
+
+---
+
+## 5. Cómo Verificar el Estado de Salud del Sistema
+
+### Desde el Navegador Web
 Abre en tu navegador (o emula vista de celular con F12 / 375px):
 👉 **`http://localhost:4200`**
 
 Verás la pantalla de **Estado del Sistema**:
 - **Badge superior:** `Operativo` (verde).
-- **Backend REST API:** `OK`.
-- **Base de Datos:** `Conectado` (PostgreSQL 16 con `btree_gist`).
+- **Servicio API:** `OK`.
+- **Base de Datos:** `Conectado`.
 - **Latencia de Red:** Mostrada en milisegundos en tiempo real con botón táctil para refrescar.
+
+> [!NOTE]
+> *Aviso de evolución:* Esta pantalla es pública únicamente en la Fase 1 como comprobación de cimientos; a partir de la Fase 2 pasará a requerir autenticación/login del Dueño o Administrador.
 
 ### Desde la Terminal (cURL)
 ```bash
@@ -87,7 +129,7 @@ curl -i http://localhost:8080/api/v1/health
 
 ---
 
-## 4. Ejecución de Pruebas
+## 6. Ejecución de Pruebas
 
 ```bash
 # Ejecutar todas las pruebas (unitarias, arquitectura de dependencias e integracion)
@@ -101,7 +143,7 @@ Las pruebas de integración levantan automáticamente una instancia efímera y l
 
 ---
 
-## 5. Estructura del Monorepo
+## 7. Estructura del Monorepo
 
 ```text
 .
@@ -117,7 +159,7 @@ Las pruebas de integración levantan automáticamente una instancia efímera y l
 ├── deploy/           # Configuraciones Docker Compose (dev y prod) y scripts postgres
 ├── docs/             # Especificaciones técnicas completas de la Fase 0
 ├── Makefile          # Automatización de tareas de desarrollo
-├── .go-version       # Fijación de versión de Go
-├── .nvmrc            # Fijación de versión de Node.js
+├── .go-version       # Fijación de versión de Go (1.23.3)
+├── .nvmrc            # Fijación de versión de Node.js (20.18.0)
 └── .env.example      # Plantilla documentada de variables de entorno
 ```

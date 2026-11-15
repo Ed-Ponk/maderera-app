@@ -8,22 +8,24 @@ services:
     environment:
       POSTGRES_DB: ${DB_NAME:-maderera_db}
       POSTGRES_USER: ${DB_ROOT_USER:-postgres}
-      POSTGRES_PASSWORD: ${DB_ROOT_PASSWORD:-postgres_dev_password_cambiar}
+      POSTGRES_PASSWORD: ${DB_ROOT_PASSWORD:?DB_ROOT_PASSWORD requerida en .env}
       DB_MIGRATOR_USER: ${DB_MIGRATOR_USER:-maderera_migrator}
-      DB_MIGRATOR_PASSWORD: ${DB_MIGRATOR_PASSWORD:-migrator_dev_password_cambiar}
+      DB_MIGRATOR_PASSWORD: ${DB_MIGRATOR_PASSWORD:?DB_MIGRATOR_PASSWORD requerida en .env}
       DB_APP_USER: ${DB_APP_USER:-maderera_app}
-      DB_APP_PASSWORD: ${DB_APP_PASSWORD:-app_dev_password_cambiar}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?DB_APP_PASSWORD requerida en .env}
     ports:
-      - "${DB_PORT:-5432}:5432"
+      # Publicado EXCLUSIVAMENTE en loopback 127.0.0.1, nunca en 0.0.0.0
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
       - postgres_dev_data:/var/lib/postgresql/data
       - ./postgres/01-extensions.sql:/docker-entrypoint-initdb.d/01-extensions.sql:ro
       - ./postgres/02-init-roles.sh:/docker-entrypoint-initdb.d/02-init-roles.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_ROOT_USER:-postgres} -d ${DB_NAME:-maderera_db}"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
+      interval: 3s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
 
 volumes:
   postgres_dev_data:

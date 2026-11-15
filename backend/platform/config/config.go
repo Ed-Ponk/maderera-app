@@ -8,7 +8,16 @@ import (
 
 type Config struct {
 	Environment          string
+	HTTPHost             string
 	HTTPPort             string
+	DBHost               string
+	DBPort               string
+	DBName               string
+	DBSSLMode            string
+	DBMigratorUser       string
+	DBMigratorPassword   string
+	DBAppUser            string
+	DBAppPassword        string
 	DatabaseURL          string
 	DatabaseURLMigrator  string
 	JWTSecret            string
@@ -20,12 +29,32 @@ type Config struct {
 func Load() (*Config, error) {
 	cfg := &Config{
 		Environment:          getEnv("ENVIRONMENT", "development"),
+		HTTPHost:             getEnv("HTTP_HOST", "127.0.0.1"),
 		HTTPPort:             getEnv("HTTP_PORT", "8080"),
+		DBHost:               getEnv("DB_HOST", "127.0.0.1"),
+		DBPort:               getEnv("DB_PORT", "5432"),
+		DBName:               getEnv("DB_NAME", "maderera_db"),
+		DBSSLMode:            getEnv("DB_SSLMODE", "disable"),
+		DBMigratorUser:       getEnv("DB_MIGRATOR_USER", "maderera_migrator"),
+		DBMigratorPassword:   os.Getenv("DB_MIGRATOR_PASSWORD"),
+		DBAppUser:            getEnv("DB_APP_USER", "maderera_app"),
+		DBAppPassword:        os.Getenv("DB_APP_PASSWORD"),
 		DatabaseURL:          os.Getenv("DATABASE_URL"),
 		DatabaseURLMigrator:  os.Getenv("DATABASE_URL_MIGRATOR"),
 		JWTSecret:            os.Getenv("JWT_SECRET"),
 		InitialOwnerEmail:    getEnv("INITIAL_OWNER_EMAIL", "dueno@madererasjt.pe"),
 		InitialOwnerPassword: os.Getenv("INITIAL_OWNER_PASSWORD"),
+	}
+
+	// Construcción automática de cadenas de conexión si no fueron provistas manualmente
+	if cfg.DatabaseURL == "" && cfg.DBAppPassword != "" {
+		cfg.DatabaseURL = fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s",
+			cfg.DBAppUser, cfg.DBAppPassword, cfg.DBHost, cfg.DBPort, cfg.DBName, cfg.DBSSLMode)
+	}
+
+	if cfg.DatabaseURLMigrator == "" && cfg.DBMigratorPassword != "" {
+		cfg.DatabaseURLMigrator = fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s",
+			cfg.DBMigratorUser, cfg.DBMigratorPassword, cfg.DBHost, cfg.DBPort, cfg.DBName, cfg.DBSSLMode)
 	}
 
 	trustedProxiesStr := getEnv("TRUSTED_PROXIES", "127.0.0.1/32,172.16.0.0/12")
@@ -41,6 +70,13 @@ func Load() (*Config, error) {
 	}
 
 	return cfg, nil
+}
+
+func (c *Config) Address() string {
+	if c.HTTPHost == "" {
+		return ":" + c.HTTPPort
+	}
+	return fmt.Sprintf("%s:%s", c.HTTPHost, c.HTTPPort)
 }
 
 func getEnv(key, defaultVal string) string {

@@ -3,8 +3,15 @@
 # Inicializa roles maderera_migrator y maderera_app usando variables de entorno
 set -e
 
-if [ -z "$DB_MIGRATOR_PASSWORD" ] || [ -z "$DB_APP_PASSWORD" ]; then
-    echo "ERROR: Las variables DB_MIGRATOR_PASSWORD y DB_APP_PASSWORD son obligatorias para inicializar los roles."
+if [ -z "${DB_MIGRATOR_PASSWORD}" ]; then
+    echo "ERROR CRITICO: La variable de entorno DB_MIGRATOR_PASSWORD no esta definida o esta vacia." >&2
+    echo "Asegurese de configurar DB_MIGRATOR_PASSWORD en su archivo .env antes de iniciar la base de datos." >&2
+    exit 1
+fi
+
+if [ -z "${DB_APP_PASSWORD}" ]; then
+    echo "ERROR CRITICO: La variable de entorno DB_APP_PASSWORD no esta definida o esta vacia." >&2
+    echo "Asegurese de configurar DB_APP_PASSWORD en su archivo .env antes de iniciar la base de datos." >&2
     exit 1
 fi
 

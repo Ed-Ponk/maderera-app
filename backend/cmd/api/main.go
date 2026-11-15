@@ -61,13 +61,13 @@ func main() {
 		logger.Warn("DATABASE_URL no configurada. El servicio iniciara en modo degradado.")
 	}
 
-	server := httpx.NewServer(cfg.HTTPPort, logger)
+	server := httpx.NewServer(cfg.Address(), logger)
 
 	// Inicializacion de modulos
 	healthMod := health.New(pool)
 	healthMod.RegisterRoutes(server.Router)
 
-	logger.Info("Maderera San Judas Tadeo API lista", slog.String("port", cfg.HTTPPort))
+	logger.Info("Maderera San Judas Tadeo API lista", slog.String("addr", cfg.Address()))
 	if err := server.Start(); err != nil {
 		logger.Error("Error al detener servidor HTTP", slog.Any("error", err))
 		os.Exit(1)

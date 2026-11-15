@@ -20,14 +20,14 @@ import { HealthService } from '../../core/http/health.service';
           Monitor de conectividad de los servicios centrales de la Maderera San Judas Tadeo.
         </p>
 
+        <!-- Nota: Esta pantalla pasará a requerir autenticación/login a partir de la Fase 2 -->
         <div class="services-list">
-          <!-- Componente 1: Backend API -->
+          <!-- Componente 1: Servicio API -->
           <div class="service-item">
             <div class="service-info">
               <span class="service-icon">⚡</span>
               <div>
-                <strong>Backend REST API</strong>
-                <span class="service-type">Go Monolito Modular (:8080)</span>
+                <strong>Servicio API</strong>
               </div>
             </div>
             <div class="service-status">
@@ -39,13 +39,12 @@ import { HealthService } from '../../core/http/health.service';
             </div>
           </div>
 
-          <!-- Componente 2: PostgreSQL 16 -->
+          <!-- Componente 2: Base de Datos -->
           <div class="service-item">
             <div class="service-info">
               <span class="service-icon">🗄️</span>
               <div>
                 <strong>Base de Datos</strong>
-                <span class="service-type">PostgreSQL 16 (btree_gist)</span>
               </div>
             </div>
             <div class="service-status">

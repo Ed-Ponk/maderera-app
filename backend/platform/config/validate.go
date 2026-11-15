@@ -3,26 +3,45 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 )
 
 func (c *Config) Validate() error {
 	var errs []error
 
 	if c.HTTPPort == "" {
-		errs = append(errs, errors.New("HTTP_PORT cannot be empty"))
+		errs = append(errs, errors.New("HTTP_PORT no puede estar vacio"))
+	}
+
+	// Validacion de consistencia entre DB_APP_PASSWORD y DATABASE_URL
+	if c.DatabaseURL != "" && c.DBAppPassword != "" {
+		if parsed, err := url.Parse(c.DatabaseURL); err == nil && parsed.User != nil {
+			if pass, hasPass := parsed.User.Password(); hasPass && pass != c.DBAppPassword {
+				errs = append(errs, fmt.Errorf("la contrasena en DATABASE_URL no coincide con DB_APP_PASSWORD; deje DATABASE_URL vacia para construirla automaticamente"))
+			}
+		}
+	}
+
+	// Validacion de consistencia entre DB_MIGRATOR_PASSWORD y DATABASE_URL_MIGRATOR
+	if c.DatabaseURLMigrator != "" && c.DBMigratorPassword != "" {
+		if parsed, err := url.Parse(c.DatabaseURLMigrator); err == nil && parsed.User != nil {
+			if pass, hasPass := parsed.User.Password(); hasPass && pass != c.DBMigratorPassword {
+				errs = append(errs, fmt.Errorf("la contrasena en DATABASE_URL_MIGRATOR no coincide con DB_MIGRATOR_PASSWORD; deje DATABASE_URL_MIGRATOR vacia para construirla automaticamente"))
+			}
+		}
 	}
 
 	if c.Environment == "production" {
 		if c.DatabaseURL == "" {
-			errs = append(errs, errors.New("DATABASE_URL is required in production"))
+			errs = append(errs, errors.New("DATABASE_URL es requerida en produccion"))
 		}
 		if c.JWTSecret == "" || len(c.JWTSecret) < 32 {
-			errs = append(errs, errors.New("JWT_SECRET must have at least 32 characters in production"))
+			errs = append(errs, errors.New("JWT_SECRET debe tener al menos 32 caracteres en produccion"))
 		}
 	}
 
 	if len(errs) > 0 {
-		return fmt.Errorf("%v", errs)
+		return errors.Join(errs...)
 	}
 
 	return nil
