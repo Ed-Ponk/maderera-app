@@ -1,1 +1,37 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.key
+*.age
+*.pem
+
+# Go
+backend/bin/
+backend/tmp/
+*.test
+*.out
+coverage.html
+
+# Node & Frontend
+node_modules/
+frontend/dist/
+frontend/.angular/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Databases & Local volumes
+.data/
+postgres_data/
+
+# IDE & OS
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
 .aider*
+.atl/
