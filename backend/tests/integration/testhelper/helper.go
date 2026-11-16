@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"maderera/backend/internal/catalog"
 	"maderera/backend/internal/health"
 	"maderera/backend/internal/identity"
 	"maderera/backend/platform/config"
@@ -27,6 +28,7 @@ type TestEnv struct {
 	Config   *config.Config
 	Identity *identity.Module
 	Health   *health.Module
+	Catalog  *catalog.Module
 	Router   http.Handler
 }
 
@@ -84,6 +86,9 @@ func SetupTestEnv(t *testing.T) *TestEnv {
 	healthMod := health.New(pool)
 	healthMod.RegisterRoutes(server.Router, authMW, pwdMW)
 
+	catalogMod := catalog.New(pool, cfg)
+	catalogMod.RegisterRoutes(server.Router, authMW, pwdMW)
+
 	return &TestEnv{
 		Ctx:      ctx,
 		DB:       testDB,
@@ -91,6 +96,7 @@ func SetupTestEnv(t *testing.T) *TestEnv {
 		Config:   cfg,
 		Identity: identityMod,
 		Health:   healthMod,
+		Catalog:  catalogMod,
 		Router:   server.Router,
 	}
 }
