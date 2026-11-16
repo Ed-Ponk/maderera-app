@@ -247,6 +247,16 @@ Ubicación: `backend/tests/integration/identity/*_test.go` y `backend/tests/inte
 | **Reutilización de Refresh Token** | Se toma un refresh token ya rotado (consumido) y se envía a `/auth/refresh`. | Se invalida de inmediato toda la cadena de sesiones del usuario, se registra alerta en `audit_log` y se retorna `401 Unauthorized`. |
 | **Inmutabilidad de `audit_log`** | Conexión directa a PostgreSQL con el usuario de aplicación (`maderera_app`) intentando ejecutar `DELETE FROM audit_log` o `UPDATE audit_log`. | PostgreSQL aborta la instrucción con error de permisos (`permission denied for table audit_log`). |
 
+### 6.1 Criterio Estricto: Ventas no recibe costos en inventario
+
+**Regla de Negocio e Invariante de Seguridad:**
+En ningún endpoint o proyección de lectura de inventario (`/stock`, `/kardex`, `/movements`, `/transfers`, `/variants`), un usuario con el rol `ventas` (ni `encargado`) podrá recibir información de costos (`unit_cost`, `cost_total`, `ppp`, `valuation` o campos análogos).
+
+- **Comportamiento en Backend:** Los DTOs de salida para usuarios con rol `ventas` u `encargado` omiten estrictamente las claves de costo o las proyectan en `null`/omisión total según el rol verificado en el contexto de la petición.
+- **Prueba de Verificación:** `TestCost_VisibilityOmittedForSalesAndWarehouseKeeper` realiza la petición autenticada con JWT de rol `ventas`, deserializa el cuerpo de la respuesta en `map[string]any` y aserta:
+  1. Que ninguna clave con sufijo o nombre `cost`, `unit_cost`, `total_cost`, `ppp` esté presente en el mapa deserializado.
+  2. Que el intento de acceder directamente a endpoints de administración de costos (`GET /pending-costs`, `POST /pending-costs/{id}/complete`) retorne `403 Forbidden` (`code: permission_denied`).
+
 ---
 
 ## 7. Pruebas de Importación de Apertura de Inventario

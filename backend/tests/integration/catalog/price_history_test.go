@@ -13,7 +13,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"maderera/backend/internal/identity/domain"
 	"maderera/backend/platform/auth"
@@ -395,6 +394,12 @@ func TestCatalog_PriceHistory_ConcurrentUpdate_OneSucceedsOtherGets409(t *testin
 	}
 	defer txA.Rollback(env.Ctx)
 
+	var txAPID int
+	err = txA.QueryRow(env.Ctx, "SELECT pg_backend_pid()").Scan(&txAPID)
+	if err != nil {
+		t.Fatalf("error obteniendo pid de txA: %v", err)
+	}
+
 	var p0ID uuid.UUID
 	err = txA.QueryRow(env.Ctx, `
 		SELECT id FROM variant_prices
@@ -429,19 +434,23 @@ func TestCatalog_PriceHistory_ConcurrentUpdate_OneSucceedsOtherGets409(t *testin
 		httpBody = rec.Body.String()
 	}()
 
-	// 7. Polling determinista de pg_locks: esperar hasta que la sesión de la petición HTTP quede bloqueada en PostgreSQL
+	// 7. Polling determinista de pg_stat_activity: esperar hasta que la sesión de la petición HTTP quede bloqueada específicamente por txA (txAPID)
 	var lockAcquired bool
 	for start := time.Now(); time.Since(start) < 5*time.Second; {
 		var waitingLocks int
-		_ = env.Pool.QueryRow(env.Ctx, `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&waitingLocks)
+		_ = env.Pool.QueryRow(env.Ctx, `
+			SELECT count(*) 
+			FROM pg_stat_activity 
+			WHERE $1 = ANY(pg_blocking_pids(pid))
+		`, txAPID).Scan(&waitingLocks)
 		if waitingLocks > 0 {
 			lockAcquired = true
 			break
 		}
-		time.Sleep(2 * time.Millisecond)
+		time.Sleep(1 * time.Millisecond)
 	}
 	if !lockAcquired {
-		t.Fatalf("polling determinista agotado: la sesión HTTP no quedó bloqueada esperando el lock de txA")
+		t.Fatalf("polling determinista agotado: la sesión HTTP no quedó bloqueada esperando el lock de txA (pid=%d)", txAPID)
 	}
 
 	// 8. En txA: cerrar la fila P0 e insertar nuevo precio P1 con valid_to = NULL, luego COMMIT
@@ -550,34 +559,29 @@ func TestCatalog_PriceHistory_ConcurrentHTTPRequests_Barrier_One200One409(t *tes
 		t.Fatalf("fallo fijando precio inicial: %d", recInit.Code)
 	}
 
-	// 4. Conectar como migrador para instalar trigger temporal de micro-espera en variant_prices
-	migratorPool, err := pgxpool.New(env.Ctx, env.DB.DatabaseURLMigrator)
+	// 4. Transacción auxiliar (txAux) que retiene el lock FOR UPDATE sobre la fila activa de precio
+	// para forzar contención determinista sin código artificial en producción ni en base de datos
+	txAux, err := env.Pool.Begin(env.Ctx)
 	if err != nil {
-		t.Fatalf("error conectando como migrador: %v", err)
+		t.Fatalf("fallo iniciando transaccion auxiliar txAux: %v", err)
 	}
-	defer migratorPool.Close()
+	defer txAux.Rollback(env.Ctx)
 
-	_, err = migratorPool.Exec(env.Ctx, `
-		CREATE OR REPLACE FUNCTION test_price_barrier_delay() RETURNS trigger AS $$
-		BEGIN
-			PERFORM pg_sleep(0.05);
-			RETURN NEW;
-		END;
-		$$ LANGUAGE plpgsql;
-
-		CREATE TRIGGER trg_test_price_barrier_delay
-		BEFORE INSERT ON variant_prices
-		FOR EACH ROW EXECUTE FUNCTION test_price_barrier_delay();
-	`)
+	var auxPID int
+	err = txAux.QueryRow(env.Ctx, "SELECT pg_backend_pid()").Scan(&auxPID)
 	if err != nil {
-		t.Fatalf("error instalando trigger de prueba como migrador: %v", err)
+		t.Fatalf("error obteniendo pid de transaccion auxiliar: %v", err)
 	}
-	defer func() {
-		_, _ = migratorPool.Exec(env.Ctx, `
-			DROP TRIGGER IF EXISTS trg_test_price_barrier_delay ON variant_prices;
-			DROP FUNCTION IF EXISTS test_price_barrier_delay();
-		`)
-	}()
+
+	var p0ID uuid.UUID
+	err = txAux.QueryRow(env.Ctx, `
+		SELECT id FROM variant_prices
+		WHERE variant_id = $1 AND warehouse_id = $2 AND valid_to IS NULL
+		FOR UPDATE
+	`, variantID, paitaID).Scan(&p0ID)
+	if err != nil {
+		t.Fatalf("txAux no pudo bloquear precio vigente: %v", err)
+	}
 
 	// 5. Pre-construir dos peticiones HTTP con precios distintos
 	payloadA, _ := json.Marshal(map[string]string{"warehouse_id": paitaID.String(), "price": "11.0000"})
@@ -592,7 +596,7 @@ func TestCatalog_PriceHistory_ConcurrentHTTPRequests_Barrier_One200One409(t *tes
 	reqB.Header.Set("Content-Type", "application/json")
 	recB := httptest.NewRecorder()
 
-	// 6. Barrera con canal para disparo exactamente simultáneo
+	// 6. Barrera con canal para lanzamiento simultáneo
 	startGate := make(chan struct{})
 	var wg sync.WaitGroup
 	var codeA, codeB int
@@ -613,9 +617,44 @@ func TestCatalog_PriceHistory_ConcurrentHTTPRequests_Barrier_One200One409(t *tes
 	}()
 
 	close(startGate)
+
+	// 7. Polling determinista filtrando por auxPID: esperar hasta confirmar que ambas peticiones HTTP
+	// están bloqueadas en la cadena de contención originada por auxPID
+	var bothBlocked bool
+	pollQuery := `
+		WITH RECURSIVE blockers AS (
+			SELECT pid, unnest(pg_blocking_pids(pid)) AS blocker_pid
+			FROM pg_stat_activity
+			WHERE cardinality(pg_blocking_pids(pid)) > 0
+		),
+		chain AS (
+			SELECT pid FROM blockers WHERE blocker_pid = $1
+			UNION
+			SELECT b.pid FROM blockers b JOIN chain c ON b.blocker_pid = c.pid
+		)
+		SELECT count(DISTINCT pid) FROM chain;
+	`
+	for start := time.Now(); time.Since(start) < 5*time.Second; {
+		var blockedCount int
+		_ = env.Pool.QueryRow(env.Ctx, pollQuery, auxPID).Scan(&blockedCount)
+		if blockedCount >= 2 {
+			bothBlocked = true
+			break
+		}
+		time.Sleep(1 * time.Millisecond)
+	}
+	if !bothBlocked {
+		t.Fatalf("polling determinista agotado: las dos peticiones HTTP no quedaron bloqueadas por auxPID (pid=%d)", auxPID)
+	}
+
+	// 8. Liberar txAux haciendo rollback para que ambas peticiones compitan inmediatamente por la fila desbloqueada
+	if err := txAux.Rollback(env.Ctx); err != nil {
+		t.Fatalf("error en rollback de txAux: %v", err)
+	}
+
 	wg.Wait()
 
-	// 7. Aserción estricta: exactamente un 200 OK y un 409 Conflict
+	// 9. Aserción estricta: exactamente un 200 OK y un 409 Conflict
 	successCount := 0
 	conflictCount := 0
 	for _, code := range []int{codeA, codeB} {
@@ -627,7 +666,7 @@ func TestCatalog_PriceHistory_ConcurrentHTTPRequests_Barrier_One200One409(t *tes
 	}
 
 	if successCount != 1 || conflictCount != 1 {
-		t.Fatalf("Esperado exactamente un 200 OK y un 409 Conflict con barrera de canal simultánea, obtenido codeA=%d, codeB=%d",
-			codeA, codeB)
+		t.Fatalf("Esperado exactamente un 200 OK y un 409 Conflict con barrera simultanea, obtenido codeA=%d (body=%s), codeB=%d (body=%s)",
+			codeA, recA.Body.String(), codeB, recB.Body.String())
 	}
 }
