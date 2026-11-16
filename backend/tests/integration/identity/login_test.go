@@ -112,3 +112,66 @@ func TestAuth_Login_SuccessAndTimingParity(t *testing.T) {
 		t.Errorf("los mensajes deben ser identicos para evitar enumeracion de usuarios")
 	}
 }
+
+func TestAuth_Login_InactiveUser_ReturnsGenericUnauthenticated(t *testing.T) {
+	env := testhelper.SetupTestEnv(t)
+	if env == nil {
+		return
+	}
+
+	inactiveEmail := "inactivo@madererasjt.pe"
+	inactivePassword := "ClaveInactivo2026!"
+	hash, _ := auth.HashPassword(inactivePassword)
+
+	inactiveUser := &domain.User{
+		ID:                 uuid.New(),
+		Email:              inactiveEmail,
+		FullName:           "Usuario Inactivo",
+		PasswordHash:       hash,
+		RoleID:             "ventas",
+		IsActive:           false, // Usuario desactivado
+		MustChangePassword: false,
+		TokenVersion:       1,
+	}
+	if err := env.Identity.UserRepo.Create(env.Ctx, inactiveUser); err != nil {
+		t.Fatalf("error creando usuario inactivo: %v", err)
+	}
+
+	loginBody, _ := json.Marshal(map[string]string{
+		"email":    inactiveEmail,
+		"password": inactivePassword,
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewReader(loginBody))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	env.Router.ServeHTTP(rec, req)
+
+	// Debe responder 401 Unauthorized con respuesta genérica idéntica a credenciales inválidas
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("esperaba 401 Unauthorized para usuario inactivo, obtuvo %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var errPayload struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	_ = json.NewDecoder(rec.Body).Decode(&errPayload)
+
+	if errPayload.Error.Code != "unauthenticated" {
+		t.Errorf("esperaba code 'unauthenticated' para usuario inactivo, obtuvo '%s'", errPayload.Error.Code)
+	}
+	if errPayload.Error.Message != "Credenciales incorrectas o sesión no iniciada." {
+		t.Errorf("esperaba mensaje generico identico, obtuvo '%s'", errPayload.Error.Message)
+	}
+
+	// Verificar que en audit_log sí se registró el motivo exacto para los administradores
+	var auditCount int
+	err := env.Pool.QueryRow(env.Ctx,
+		"SELECT count(*) FROM audit_log WHERE action = 'auth.login_failed' AND (new_data->>'reason') = 'user_inactive'",
+	).Scan(&auditCount)
+	if err != nil || auditCount == 0 {
+		t.Errorf("debio registrarse la auditoria interna con motivo user_inactive, count: %d, err: %v", auditCount, err)
+	}
+}

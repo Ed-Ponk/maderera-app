@@ -100,7 +100,8 @@ func (uc *LoginUseCase) Execute(ctx context.Context, input LoginInput) (*LoginOu
 			EntityID:   user.ID.String(),
 			NewData:    map[string]interface{}{"reason": "user_inactive"},
 		})
-		return nil, apperrors.New(apperrors.CodeUserInactive)
+		// Respuesta generica identica a credenciales incorrectas para evitar enumeracion de estado de cuenta
+		return nil, apperrors.New(apperrors.CodeUnauthenticated)
 	}
 
 	uc.rateLimiter.RecordSuccess(rateLimitKey)
