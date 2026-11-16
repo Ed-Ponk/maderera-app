@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	migrations "maderera/backend/db/migrations"
+	"maderera/backend/internal/catalog"
 	"maderera/backend/internal/health"
 	"maderera/backend/internal/identity"
 	"maderera/backend/platform/config"
@@ -94,6 +95,10 @@ func main() {
 			logger.Warn("Advertencia en siembra de dueno inicial", slog.Any("error", err))
 		}
 		identityMod.RegisterRoutes(server.Router)
+
+		pwdMW := middleware.RequirePasswordChangeCleared()
+		catalogMod := catalog.New(pool, cfg)
+		catalogMod.RegisterRoutes(server.Router, authMW, pwdMW)
 	}
 
 	healthMod := health.New(pool)
