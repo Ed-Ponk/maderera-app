@@ -7,6 +7,10 @@ ifneq (,$(wildcard $(ENV_FILE)))
     export
 endif
 
+ifneq (,$(wildcard /home/linuxbrew/.linuxbrew/bin/go))
+    export PATH := /home/linuxbrew/.linuxbrew/bin:$(PATH)
+endif
+
 COMPOSE = docker compose --env-file $(ENV_FILE) -f deploy/compose.dev.yml
 WITH_ENV = set -a; [ -f $(ENV_FILE) ] && . ./$(ENV_FILE); set +a;
 

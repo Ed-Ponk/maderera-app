@@ -129,7 +129,55 @@ curl -i http://localhost:8080/api/v1/health
 
 ---
 
-## 6. Ejecución de Pruebas
+## 6. Guía de Prueba Manual de la Fase 2 (Paso a Paso)
+
+Sigue este procedimiento en tu máquina para comprobar de punta a punta la autenticación, seguridad y administración móvil:
+
+### 1. Reiniciar entorno limpio
+```bash
+make reset-db
+```
+*Reinicia el contenedor `maderera_db_dev`, aplica migraciones e inicializa las sedes canónicas (`PAITA`, `CHICLAYO`, `TALARA`) y el Dueño inicial.*
+
+### 2. Iniciar API y Frontend
+- En una terminal: `make run-api`
+- En otra terminal: `make run-web`
+
+### 3. Login del Dueño Inicial y Cambio Obligatorio de Contraseña
+1. Abre en tu navegador `http://localhost:4200` (con DevTools a 375 px para emular móvil).
+2. Inicia sesión con el correo y contraseña inicial configurados en tu archivo `.env`:
+   - Correo: el valor de `$INITIAL_OWNER_EMAIL` (por defecto `dueno@madererasjt.pe`).
+   - Contraseña: el valor de `$INITIAL_OWNER_PASSWORD` (por defecto `CambiarEnPrimerInicio2026!`).
+3. El sistema detecta `must_change_password: true` y te redirige a `/cambiar-clave`.
+4. Ingresa una nueva contraseña robusta de al menos 12 caracteres (con mayúscula, minúscula, número y símbolo, ej. `SanJudasTadeo2026!`) y guarda. Serás redirigido al panel con sesión activa en memoria.
+
+### 4. Crear Colaborador y Obtener Clave Temporal Segura
+1. Ingresa a **Usuarios** (`/usuarios`) y presiona "+ Nuevo Usuario".
+2. Registra un colaborador con rol `ventas` y sede asignada `Chiclayo`.
+3. El servidor genera una contraseña temporal segura con `crypto/rand` y la muestra en un modal con advertencia de un solo uso. Cópiala.
+
+### 5. Verificar Auditoría en Base de Datos (Sin Fuga de Secretos)
+Ejecuta la consulta en el contenedor `maderera_db_dev` utilizando las variables de tu archivo `.env`:
+```bash
+docker exec -i maderera_db_dev sh -c 'PGPASSWORD="$DB_APP_PASSWORD" psql -U "$DB_APP_USER" -d "$DB_NAME" -c "SELECT entity_type, action, diff FROM audit_log ORDER BY id DESC LIMIT 1;"'
+```
+*Comprueba que el JSON del campo `diff` registra la creación pero **nunca incluye** `password_hash`, tokens ni claves temporales.*
+
+### 6. Protección del Último Dueño
+En `/usuarios`, intenta desactivar o cambiar de rol al Dueño actual (el único activo en el sistema). El sistema rechaza la operación con `409 Conflict` (`cannot_deactivate_last_owner`), impidiendo que el negocio quede sin administración.
+
+### 7. Control de Acceso por Rol (RBAC 403)
+1. Abre una ventana de incógnito en `http://localhost:4200` e inicia sesión con el usuario de `ventas` creado en el paso 4 (completando su cambio obligatorio de clave).
+2. El selector de sede muestra exclusivamente la sede que tiene asignada (`Chiclayo`).
+3. La interfaz oculta las opciones de **Usuarios** y **Sedes**. Si intentas navegar directamente a `/usuarios` o `/sedes`, el `roleGuard` te bloquea, y cualquier petición directa contra la API devuelve `403 Forbidden`.
+
+### 8. Cierre de Sesión Sincronizado entre Pestañas
+1. Con dos pestañas abiertas en la misma sesión, haz clic en "Cerrar sesión" en la primera pestaña.
+2. La segunda pestaña se cierra de forma instantánea mediante `BroadcastChannel` sin haber transportado tokens.
+
+---
+
+## 7. Ejecución de Pruebas
 
 ```bash
 # Ejecutar todas las pruebas (unitarias, arquitectura de dependencias e integracion)
@@ -143,7 +191,7 @@ Las pruebas de integración levantan automáticamente una instancia efímera y l
 
 ---
 
-## 7. Estructura del Monorepo
+## 8. Estructura del Monorepo
 
 ```text
 .
