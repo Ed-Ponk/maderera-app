@@ -2,7 +2,9 @@ package domain_test
 
 import (
 	"bytes"
+	"math/rand"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -43,6 +45,34 @@ func TestMovementDocument_Validation(t *testing.T) {
 		}
 		if err := doc.Validate(nil); err != domain.ErrInvalidMovementType {
 			t.Errorf("esperaba ErrInvalidMovementType, obtuvo: %v", err)
+		}
+	})
+
+	t.Run("valida applies_to del motivo contra el tipo de documento", func(t *testing.T) {
+		reasonIngreso := &domain.MovementReason{
+			ID:        uuid.New(),
+			Code:      "compra_local",
+			AppliesTo: domain.MovementTypeIngreso,
+		}
+
+		// Documento de salida con motivo de ingreso -> debe rechazarse con ErrReasonNotApplicable
+		docSalida := domain.MovementDocument{
+			WarehouseID:  warehouseID,
+			DocumentType: domain.MovementTypeSalida,
+			UserID:       userID,
+		}
+		if err := docSalida.Validate(reasonIngreso); err != domain.ErrReasonNotApplicable {
+			t.Errorf("esperaba ErrReasonNotApplicable al asociar motivo de ingreso a salida, obtuvo: %v", err)
+		}
+
+		// Documento de ingreso con motivo de ingreso -> debe permitirse
+		docIngreso := domain.MovementDocument{
+			WarehouseID:  warehouseID,
+			DocumentType: domain.MovementTypeIngreso,
+			UserID:       userID,
+		}
+		if err := docIngreso.Validate(reasonIngreso); err != nil {
+			t.Errorf("debio permitir motivo correspondiente al tipo de documento: %v", err)
 		}
 	})
 
@@ -247,7 +277,7 @@ func TestConsolidateLines_AndCanonicalLockOrder(t *testing.T) {
 		{VariantID: vA, WarehouseID: wPaita, QuantityDelta: 10},
 		{VariantID: vB, WarehouseID: wTalara, QuantityDelta: 15}, // Misma variante y sede: debe sumar 20
 		{VariantID: vA, WarehouseID: wTalara, QuantityDelta: 7},
-		{VariantID: vA, WarehouseID: wPaita, QuantityDelta: -2},  // Misma variante y sede: 10 - 2 = 8
+		{VariantID: vA, WarehouseID: wPaita, QuantityDelta: -2}, // Misma variante y sede: 10 - 2 = 8
 	}
 
 	consolidated, keys, err := domain.ConsolidateLines(lines)
@@ -291,4 +321,169 @@ func TestConsolidateLines_AndCanonicalLockOrder(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestConsolidateLines_ZeroNetDeltaRejected(t *testing.T) {
+	variantID := uuid.New()
+	warehouseID := uuid.New()
+
+	// Líneas que se anulan entre sí (+10 y -10) en la misma variante y sede
+	lines := []domain.MovementLine{
+		{VariantID: variantID, WarehouseID: warehouseID, QuantityDelta: 10},
+		{VariantID: variantID, WarehouseID: warehouseID, QuantityDelta: -10},
+	}
+
+	_, _, err := domain.ConsolidateLines(lines)
+	if err != domain.ErrZeroConsolidatedDelta {
+		t.Fatalf("esperaba ErrZeroConsolidatedDelta cuando la suma neta es cero, obtuvo: %v", err)
+	}
+}
+
+func TestVerifyAndApplyConsolidatedStock_OverTotalNotPerLine(t *testing.T) {
+	variantID := uuid.New()
+	warehouseID := uuid.New()
+	key := domain.StockKey{VariantID: variantID, WarehouseID: warehouseID}
+	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
+
+	t.Run("evaluacion sobre el total consolidado permite movimiento que fallaria por linea aislada", func(t *testing.T) {
+		// Saldo inicial = 8
+		balance, _ := domain.NewStockBalance(variantID, warehouseID, 8, now)
+		balances := map[domain.StockKey]*domain.StockBalance{key: balance}
+
+		// Si se evaluara línea por línea en orden:
+		// Línea 1: delta = -12 -> 8 - 12 = -4 (fallaría con ErrInsufficientStock)
+		// Línea 2: delta = +7
+		// Sin embargo, consolidado total = -12 + 7 = -5
+		// Sobre saldo 8: 8 + (-5) = 3 (éxito!)
+		consolidated := map[domain.StockKey]int{key: -5}
+
+		err := domain.VerifyAndApplyConsolidatedStock(balances, consolidated, false, now)
+		if err != nil {
+			t.Fatalf("debio tener exito verificando sobre el delta neto consolidado (-5 sobre 8): %v", err)
+		}
+		if balance.CurrentStock != 3 {
+			t.Errorf("esperaba saldo final 3, obtuvo: %d", balance.CurrentStock)
+		}
+	})
+
+	t.Run("rechaza cuando el saldo inicial no cubre el delta neto consolidado", func(t *testing.T) {
+		// Saldo inicial = 4
+		balance, _ := domain.NewStockBalance(variantID, warehouseID, 4, now)
+		balances := map[domain.StockKey]*domain.StockBalance{key: balance}
+
+		// Consolidado total = -5 (requiere 5 pero solo hay 4)
+		consolidated := map[domain.StockKey]int{key: -5}
+
+		err := domain.VerifyAndApplyConsolidatedStock(balances, consolidated, false, now)
+		if err != domain.ErrInsufficientStock {
+			t.Fatalf("esperaba ErrInsufficientStock cuando el neto excede el saldo, obtuvo: %v", err)
+		}
+		if balance.CurrentStock != 4 {
+			t.Errorf("saldo no debio mutar ante error, obtenido: %d", balance.CurrentStock)
+		}
+	})
+}
+
+func TestConsolidateLines_PropertyBased(t *testing.T) {
+	// Definir particiones fijas conocidas
+	variants := []uuid.UUID{uuid.New(), uuid.New(), uuid.New()}
+	warehouses := []uuid.UUID{uuid.New(), uuid.New()}
+
+	r := rand.New(rand.NewSource(42))
+
+	t.Run("propiedad 1: conservacion algebraica de suma por clave", func(t *testing.T) {
+		for iteration := 0; iteration < 50; iteration++ {
+			numLines := r.Intn(30) + 10
+			lines := make([]domain.MovementLine, 0, numLines)
+			expectedSums := make(map[domain.StockKey]int)
+
+			for i := 0; i < numLines; i++ {
+				v := variants[r.Intn(len(variants))]
+				w := warehouses[r.Intn(len(warehouses))]
+				delta := r.Intn(100) + 1 // deltas positivos para evitar cero neto aleatorio en esta prueba
+
+				lines = append(lines, domain.MovementLine{
+					VariantID:     v,
+					WarehouseID:   w,
+					QuantityDelta: delta,
+				})
+				expectedSums[domain.StockKey{VariantID: v, WarehouseID: w}] += delta
+			}
+
+			consolidated, _, err := domain.ConsolidateLines(lines)
+			if err != nil {
+				t.Fatalf("iteracion %d: error inesperado: %v", iteration, err)
+			}
+
+			if len(consolidated) != len(expectedSums) {
+				t.Fatalf("iteracion %d: cantidad de claves no coincide (%d vs %d)", iteration, len(consolidated), len(expectedSums))
+			}
+
+			for key, expectedSum := range expectedSums {
+				actualSum := consolidated[key]
+				if actualSum != expectedSum {
+					t.Fatalf("iteracion %d: suma no conservada para clave %v: esperado %d, obtenido %d",
+						iteration, key, expectedSum, actualSum)
+				}
+			}
+		}
+	})
+
+	t.Run("propiedad 2: orden canonico determinista e independiente del orden de entrada", func(t *testing.T) {
+		// Crear lote de líneas con múltiples variantes y sedes
+		baseLines := []domain.MovementLine{
+			{VariantID: variants[2], WarehouseID: warehouses[1], QuantityDelta: 10},
+			{VariantID: variants[0], WarehouseID: warehouses[0], QuantityDelta: 15},
+			{VariantID: variants[1], WarehouseID: warehouses[1], QuantityDelta: 20},
+			{VariantID: variants[0], WarehouseID: warehouses[1], QuantityDelta: 5},
+			{VariantID: variants[2], WarehouseID: warehouses[0], QuantityDelta: 8},
+			{VariantID: variants[1], WarehouseID: warehouses[0], QuantityDelta: 12},
+		}
+
+		_, refKeys, err := domain.ConsolidateLines(baseLines)
+		if err != nil {
+			t.Fatalf("error consolidando base: %v", err)
+		}
+
+		// Probar 100 permutaciones aleatorias
+		for p := 0; p < 100; p++ {
+			shuffled := make([]domain.MovementLine, len(baseLines))
+			copy(shuffled, baseLines)
+			r.Shuffle(len(shuffled), func(i, j int) {
+				shuffled[i], shuffled[j] = shuffled[j], shuffled[i]
+			})
+
+			_, permKeys, err := domain.ConsolidateLines(shuffled)
+			if err != nil {
+				t.Fatalf("permutacion %d: error inesperado: %v", p, err)
+			}
+
+			if len(permKeys) != len(refKeys) {
+				t.Fatalf("permutacion %d: longitud de claves distinta", p)
+			}
+
+			for i := range refKeys {
+				if permKeys[i] != refKeys[i] {
+					t.Fatalf("permutacion %d: orden discrepa en posicion %d: esperado %v, obtenido %v",
+						p, i, refKeys[i], permKeys[i])
+				}
+			}
+
+			// Validar invariante de orden canónico estricto
+			for i := 0; i < len(permKeys)-1; i++ {
+				curr := permKeys[i]
+				next := permKeys[i+1]
+				cmpV := bytes.Compare(curr.VariantID[:], next.VariantID[:])
+				if cmpV > 0 {
+					t.Fatalf("violacion de orden de variante en permutacion %d", p)
+				}
+				if cmpV == 0 {
+					cmpW := bytes.Compare(curr.WarehouseID[:], next.WarehouseID[:])
+					if cmpW >= 0 {
+						t.Fatalf("violacion de orden de sede en permutacion %d", p)
+					}
+				}
+			}
+		}
+	})
 }

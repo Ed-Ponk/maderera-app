@@ -486,7 +486,7 @@ func TestInventorySchema_StockBalances_TriggerRejectsNegativeBalanceWhenDisallow
 		t.Fatalf("error insertando saldo positivo: %v", err)
 	}
 
-	// 3. Intento de UPDATE a negativo en Paita -> debe fallar por trigger
+	// 3. Intento de UPDATE de positivo a negativo en Paita -> debe fallar por trigger
 	_, err = env.Pool.Exec(env.Ctx, `
 		UPDATE stock_balances SET current_stock = -1 WHERE variant_id = $1 AND warehouse_id = $2
 	`, variantID, paitaID)
@@ -494,7 +494,48 @@ func TestInventorySchema_StockBalances_TriggerRejectsNegativeBalanceWhenDisallow
 		t.Fatal("debio rechazar UPDATE a saldo negativo cuando allow_negative_stock = false")
 	}
 
-	// 4. Activar allow_negative_stock = true en Talara -> UPDATE a negativo debe permitirse
+	// 4. Caso específico: cuando ya existe déficit (p. ej. por una salida forzada previa)
+	// Para simular el saldo negativo existente, habilitamos temporalmente allow_negative, fijamos -10 y volvemos a false.
+	_, err = env.Pool.Exec(env.Ctx, `UPDATE warehouses SET allow_negative_stock = true WHERE id = $1`, paitaID)
+	if err != nil {
+		t.Fatalf("error habilitando allow_negative: %v", err)
+	}
+	_, err = env.Pool.Exec(env.Ctx, `
+		UPDATE stock_balances SET current_stock = -10 WHERE variant_id = $1 AND warehouse_id = $2
+	`, variantID, paitaID)
+	if err != nil {
+		t.Fatalf("error fijando saldo inicial en -10: %v", err)
+	}
+	_, err = env.Pool.Exec(env.Ctx, `UPDATE warehouses SET allow_negative_stock = false WHERE id = $1`, paitaID)
+	if err != nil {
+		t.Fatalf("error deshabilitando allow_negative: %v", err)
+	}
+
+	// 4a. Empeorar déficit (-10 -> -15): debe RECHAZARSE (nuevo < anterior y negativo)
+	_, err = env.Pool.Exec(env.Ctx, `
+		UPDATE stock_balances SET current_stock = -15 WHERE variant_id = $1 AND warehouse_id = $2
+	`, variantID, paitaID)
+	if err == nil {
+		t.Fatal("debio rechazar UPDATE que empeora el déficit (-10 a -15)")
+	}
+
+	// 4b. Mejorar déficit (-10 -> -4): debe PERMITIRSE (nuevo > anterior aunque sea negativo)
+	_, err = env.Pool.Exec(env.Ctx, `
+		UPDATE stock_balances SET current_stock = -4 WHERE variant_id = $1 AND warehouse_id = $2
+	`, variantID, paitaID)
+	if err != nil {
+		t.Fatalf("debio permitir regularizacion parcial que mejora el deficit (-10 a -4): %v", err)
+	}
+
+	// 4c. Regularización completa (-4 -> +5): debe PERMITIRSE
+	_, err = env.Pool.Exec(env.Ctx, `
+		UPDATE stock_balances SET current_stock = 5 WHERE variant_id = $1 AND warehouse_id = $2
+	`, variantID, paitaID)
+	if err != nil {
+		t.Fatalf("debio permitir regularizacion completa a saldo positivo: %v", err)
+	}
+
+	// 5. Activar allow_negative_stock = true en Talara -> UPDATE a negativo debe permitirse libremente
 	_, err = env.Pool.Exec(env.Ctx, `UPDATE warehouses SET allow_negative_stock = true WHERE id = $1`, talaraID)
 	if err != nil {
 		t.Fatalf("error configurando sede talara con allow_negative_stock: %v", err)
@@ -677,6 +718,52 @@ func TestInventorySchema_Idempotency_BarrierSimultaneousRequests_NoSleep(t *test
 	if successCount != 2 {
 		t.Fatalf("ambos hilos debieron resolver con exito 201 simultaneamente con barrera, obtenidos: res0=%d (err=%v), res1=%d (err=%v)",
 			results[0], errs[0], results[1], errs[1])
+	}
+}
+
+// 11. ON CONFLICT sobre índice parcial de outbox_events debe repetir exactamente el predicado WHERE
+func TestInventorySchema_OutboxDeduplication_OnConflictMatchingPredicate(t *testing.T) {
+	env := testhelper.SetupTestEnv(t)
+	if env == nil {
+		return
+	}
+
+	dedupKey := "outbox:on_conflict_test"
+
+	// 1. Insertar evento inicial
+	_, err := env.Pool.Exec(env.Ctx, `
+		INSERT INTO outbox_events (event_type, dedup_key, payload, status)
+		VALUES ('test.event', $1, '{"n": 1}'::jsonb, 'pending')
+	`, dedupKey)
+	if err != nil {
+		t.Fatalf("error insertando evento inicial: %v", err)
+	}
+
+	// 2. ON CONFLICT sin el predicado del índice parcial -> Debe fallar con SQLSTATE 42P10
+	_, err = env.Pool.Exec(env.Ctx, `
+		INSERT INTO outbox_events (event_type, dedup_key, payload, status)
+		VALUES ('test.event', $1, '{"n": 2}'::jsonb, 'pending')
+		ON CONFLICT (dedup_key) DO NOTHING
+	`, dedupKey)
+	if err == nil {
+		t.Fatal("ON CONFLICT sin WHERE dedup_key IS NOT NULL AND status = 'pending' debio fallar con 42P10")
+	}
+	var pgErr *pgconn.PgError
+	if errorAsPgConn(err, &pgErr) && pgErr.Code != "42P10" {
+		t.Errorf("esperaba error 42P10 (invalid_column_reference / no unique constraint), obtuvo %s: %v", pgErr.Code, err)
+	}
+
+	// 3. ON CONFLICT repitiendo el predicado del índice parcial -> Debe operar con éxito haciendo DO NOTHING
+	tag, err := env.Pool.Exec(env.Ctx, `
+		INSERT INTO outbox_events (event_type, dedup_key, payload, status)
+		VALUES ('test.event', $1, '{"n": 2}'::jsonb, 'pending')
+		ON CONFLICT (dedup_key) WHERE status = 'pending' AND dedup_key IS NOT NULL DO NOTHING
+	`, dedupKey)
+	if err != nil {
+		t.Fatalf("ON CONFLICT con predicado exacto debio permitirse sin error: %v", err)
+	}
+	if tag.RowsAffected() != 0 {
+		t.Errorf("esperaba 0 filas afectadas por DO NOTHING, obtuvo: %d", tag.RowsAffected())
 	}
 }
 

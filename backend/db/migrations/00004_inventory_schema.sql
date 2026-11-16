@@ -275,7 +275,9 @@ RETURNS trigger AS $$
 DECLARE
     v_allow_negative BOOLEAN;
 BEGIN
-    IF NEW.current_stock < 0 THEN
+    -- Rechazar solo si el saldo nuevo es negativo Y es menor que el anterior (empeora el déficit),
+    -- o si es INSERT con saldo negativo. Regularizaciones que aumenten el saldo negativo hacia cero se permiten.
+    IF NEW.current_stock < 0 AND (TG_OP = 'INSERT' OR NEW.current_stock < OLD.current_stock) THEN
         SELECT allow_negative_stock INTO v_allow_negative
         FROM warehouses WHERE id = NEW.warehouse_id;
 

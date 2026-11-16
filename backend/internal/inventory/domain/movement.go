@@ -41,15 +41,18 @@ func (d MovementDocument) Validate(reason *MovementReason) error {
 		}
 	}
 
-	// Observación obligatoria según motivo
-	if reason != nil && reason.RequiresObservation && strings.TrimSpace(d.Observations) == "" {
-		return ErrObservationRequired
-	}
-
-	// Referencia obligatoria para ventas en mostrador
-	if d.DocumentType == MovementTypeSalida && reason != nil && reason.Code == "venta_mostrador" {
-		if strings.TrimSpace(d.ReferenceText) == "" {
-			return ErrReferenceRequired
+	// Validación del motivo contra el tipo de documento
+	if reason != nil {
+		if reason.AppliesTo != d.DocumentType {
+			return ErrReasonNotApplicable
+		}
+		if reason.RequiresObservation && strings.TrimSpace(d.Observations) == "" {
+			return ErrObservationRequired
+		}
+		if d.DocumentType == MovementTypeSalida && reason.Code == "venta_mostrador" {
+			if strings.TrimSpace(d.ReferenceText) == "" {
+				return ErrReferenceRequired
+			}
 		}
 	}
 
@@ -125,6 +128,7 @@ type StockKey struct {
 
 // ConsolidateLines agrupa en memoria las líneas del mismo (variant_id, warehouse_id)
 // sumando sus deltas algebraicos y retorna las claves en orden canónico anti-deadlock (variant_id ASC, warehouse_id ASC).
+// Si la suma neta de deltas para cualquier variante resulta en cero, retorna ErrZeroConsolidatedDelta.
 func ConsolidateLines(lines []MovementLine) (map[StockKey]int, []StockKey, error) {
 	consolidated := make(map[StockKey]int)
 
@@ -143,6 +147,13 @@ func ConsolidateLines(lines []MovementLine) (map[StockKey]int, []StockKey, error
 		consolidated[key] += l.QuantityDelta
 	}
 
+	// Verificar que ninguna variante consolide a delta cero
+	for _, totalDelta := range consolidated {
+		if totalDelta == 0 {
+			return nil, nil, ErrZeroConsolidatedDelta
+		}
+	}
+
 	// Orden canónico lexicográfico: variant_id ASC, luego warehouse_id ASC
 	keys := make([]StockKey, 0, len(consolidated))
 	for k := range consolidated {
@@ -158,4 +169,19 @@ func ConsolidateLines(lines []MovementLine) (map[StockKey]int, []StockKey, error
 	})
 
 	return consolidated, keys, nil
+}
+
+// VerifyAndApplyConsolidatedStock valida y aplica la suma neta consolidada sobre el balance correspondiente.
+// La verificación de suficiencia de saldo opera sobre el total consolidado, no línea por línea.
+func VerifyAndApplyConsolidatedStock(balances map[StockKey]*StockBalance, consolidated map[StockKey]int, allowNegative bool, now time.Time) error {
+	for key, delta := range consolidated {
+		bal, ok := balances[key]
+		if !ok || bal == nil {
+			return errorsNew("missing stock balance for variant and warehouse")
+		}
+		if _, err := bal.ApplyDelta(delta, allowNegative, now); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -17,4 +17,6 @@ var (
 	ErrMismatchedReversionWarehouse = errors.New("reversion line warehouse must match original warehouse")
 	ErrInvalidReversionDelta      = errors.New("reversion delta must be exactly opposite to original line")
 	ErrWarehouseMismatch          = errors.New("line warehouse must match document warehouse for non-transfer operations")
+	ErrZeroConsolidatedDelta      = errors.New("consolidated net delta for variant and warehouse cannot be zero")
+	ErrReasonNotApplicable        = errors.New("movement reason does not apply to this document type")
 )

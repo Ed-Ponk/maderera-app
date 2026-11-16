@@ -13,7 +13,7 @@ type StockBalance struct {
 	UpdatedAt    time.Time
 }
 
-func NewStockBalance(variantID, warehouseID uuid.UUID, initialStock int) (*StockBalance, error) {
+func NewStockBalance(variantID, warehouseID uuid.UUID, initialStock int, updatedAt time.Time) (*StockBalance, error) {
 	if variantID == uuid.Nil {
 		return nil, ErrEmptyVariantID
 	}
@@ -24,24 +24,26 @@ func NewStockBalance(variantID, warehouseID uuid.UUID, initialStock int) (*Stock
 		VariantID:    variantID,
 		WarehouseID:  warehouseID,
 		CurrentStock: initialStock,
-		UpdatedAt:    time.Now().UTC(),
+		UpdatedAt:    updatedAt,
 	}, nil
 }
 
 // ApplyDelta aplica un incremento o decremento atómico sobre el saldo en memoria.
-// Si allowNegative es false y el saldo resultante es menor a cero, rechaza la operación con ErrInsufficientStock.
-func (sb *StockBalance) ApplyDelta(delta int, allowNegative bool) (int, error) {
+// Si allowNegative es false, se rechaza la operación con ErrInsufficientStock únicamente si
+// el saldo resultante es negativo Y es menor que el saldo actual (empeora el déficit existente).
+// Si el saldo resultante mejora un saldo negativo existente hacia cero (p. ej. de -10 a -4), se permite.
+func (sb *StockBalance) ApplyDelta(delta int, allowNegative bool, updatedAt time.Time) (int, error) {
 	if delta == 0 {
 		return sb.CurrentStock, nil
 	}
 
 	resultingStock := sb.CurrentStock + delta
-	if !allowNegative && resultingStock < 0 {
+	if !allowNegative && resultingStock < 0 && resultingStock < sb.CurrentStock {
 		return sb.CurrentStock, ErrInsufficientStock
 	}
 
 	sb.CurrentStock = resultingStock
-	sb.UpdatedAt = time.Now().UTC()
+	sb.UpdatedAt = updatedAt
 	return sb.CurrentStock, nil
 }
 
