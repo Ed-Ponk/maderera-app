@@ -18,30 +18,30 @@ INSERT INTO roles (id, description) VALUES
     ('encargado_almacen', 'Encargado de patio/almacén con registro físico de movimientos sin costos')
 ON CONFLICT (id) DO UPDATE SET description = EXCLUDED.description;
 
--- 2. Sedes Operativas (Paita principal, Chiclayo, Talara)
+-- 2. Sedes Operativas (Paita principal, Chiclayo, Talara con dirección vacía)
 CREATE TABLE IF NOT EXISTS warehouses (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     code VARCHAR(32) UNIQUE NOT NULL,
     name VARCHAR(100) NOT NULL,
-    address TEXT NOT NULL,
+    address TEXT NOT NULL DEFAULT '',
     is_main BOOLEAN NOT NULL DEFAULT false,
     is_active BOOLEAN NOT NULL DEFAULT true,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Siembra idempotente de sedes canónicas acordadas
+-- Siembra idempotente de sedes canónicas acordadas (dirección vacía, sin datos inventados)
 INSERT INTO warehouses (code, name, address, is_main, is_active) VALUES
-    ('PAITA', 'Sede Principal Paita', 'Zona Industrial s/n, Paita, Piura', true, true),
-    ('CHICLAYO', 'Sede Chiclayo', 'Av. Víctor Raúl Haya de la Torre, Chiclayo, Lambayeque', false, true),
-    ('TALARA', 'Sede Talara', 'Av. F, Talara Alta, Pariñas, Talara, Piura', false, true)
+    ('PAITA', 'Paita', '', true, true),
+    ('CHICLAYO', 'Chiclayo', '', false, true),
+    ('TALARA', 'Talara', '', false, true)
 ON CONFLICT (code) DO NOTHING;
 
 -- 3. Usuarios del Sistema
 CREATE TABLE IF NOT EXISTS users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     email VARCHAR(255) UNIQUE NOT NULL,
-    full_name VARCHAR(150) NOT NULL,
+    full_name VARCHAR(150) NOT NULL DEFAULT '',
     password_hash TEXT NOT NULL,
     role_id VARCHAR(32) NOT NULL REFERENCES roles(id),
     is_active BOOLEAN NOT NULL DEFAULT true,

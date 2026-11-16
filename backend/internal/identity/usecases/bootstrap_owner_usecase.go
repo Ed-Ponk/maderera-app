@@ -31,7 +31,7 @@ func NewBootstrapOwnerUseCase(
 	}
 }
 
-func (uc *BootstrapOwnerUseCase) Execute(ctx context.Context, email, password string) error {
+func (uc *BootstrapOwnerUseCase) Execute(ctx context.Context, email, password, fullName string) error {
 	count, err := uc.userRepo.Count(ctx)
 	if err != nil {
 		return fmt.Errorf("error verificando conteo de usuarios: %w", err)
@@ -55,7 +55,7 @@ func (uc *BootstrapOwnerUseCase) Execute(ctx context.Context, email, password st
 	owner := &domain.User{
 		ID:                 ownerID,
 		Email:              email,
-		FullName:           "Dueño Inicial",
+		FullName:           fullName,
 		PasswordHash:       hash,
 		RoleID:             "dueño",
 		IsActive:           true,

@@ -90,7 +90,7 @@ func main() {
 		authMW = middleware.RequireAuth(cfg.JWTSecret, identityMod.UserRepo)
 
 		// Siembra automatica del Dueno inicial en primer inicio (solo si tabla users esta vacia)
-		if err := identityMod.BootstrapOwnerUC.Execute(ctx, cfg.InitialOwnerEmail, cfg.InitialOwnerPassword); err != nil {
+		if err := identityMod.BootstrapOwnerUC.Execute(ctx, cfg.InitialOwnerEmail, cfg.InitialOwnerPassword, cfg.InitialOwnerName); err != nil {
 			logger.Warn("Advertencia en siembra de dueno inicial", slog.Any("error", err))
 		}
 		identityMod.RegisterRoutes(server.Router)

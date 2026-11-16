@@ -14,9 +14,10 @@ func TestOwner_BootstrapAndInitialPasswordMustChange(t *testing.T) {
 
 	ownerEmail := "dueno.bootstrap@madererasjt.pe"
 	ownerPass := "ClaveInicialBootstrap2026!"
+	ownerName := "Dueño Real"
 
-	// 1. Ejecutar bootstrap cuando no existen usuarios
-	err := env.Identity.BootstrapOwnerUC.Execute(env.Ctx, ownerEmail, ownerPass)
+	// 1. Ejecutar bootstrap cuando no existen usuarios (con datos de entorno)
+	err := env.Identity.BootstrapOwnerUC.Execute(env.Ctx, ownerEmail, ownerPass, ownerName)
 	if err != nil {
 		t.Fatalf("error en bootstrap inicial: %v", err)
 	}
@@ -32,9 +33,12 @@ func TestOwner_BootstrapAndInitialPasswordMustChange(t *testing.T) {
 	if owner.RoleID != "dueño" {
 		t.Errorf("rol debio ser 'dueño', obtuvo '%s'", owner.RoleID)
 	}
+	if owner.FullName != ownerName {
+		t.Errorf("nombre debio ser '%s', obtuvo '%s'", ownerName, owner.FullName)
+	}
 
 	// 2. Intentar ejecutar bootstrap nuevamente con otra clave -> No debe sobreescribir ni cambiar nada
-	err = env.Identity.BootstrapOwnerUC.Execute(env.Ctx, ownerEmail, "OtraClaveDistinta999!")
+	err = env.Identity.BootstrapOwnerUC.Execute(env.Ctx, ownerEmail, "OtraClaveDistinta999!", "Otro Nombre")
 	if err != nil {
 		t.Fatalf("segunda ejecucion de bootstrap no debe fallar: %v", err)
 	}
