@@ -37,7 +37,7 @@ func TestHealthEndpoint_Integration(t *testing.T) {
 	logger := logging.Setup("test")
 	server := httpx.NewServer("0", logger)
 	healthMod := health.New(pool)
-	healthMod.RegisterRoutes(server.Router, nil)
+	healthMod.RegisterRoutes(server.Router, nil, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
 	rec := httptest.NewRecorder()
