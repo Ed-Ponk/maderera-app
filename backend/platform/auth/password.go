@@ -135,23 +135,29 @@ func VerifyPasswordOrDummy(passwordHash *string, password string) (bool, error) 
 	return VerifyPassword(*passwordHash, password)
 }
 
-// ValidatePasswordPolicy exige: minimo 8 caracteres, al menos 1 letra y al menos 1 numero.
+// ValidatePasswordPolicy exige: mínimo 12 caracteres, al menos 1 letra mayúscula,
+// 1 letra minúscula, 1 número y 1 símbolo/signo de puntuación.
 func ValidatePasswordPolicy(password string) error {
-	if len(password) < 8 {
-		return errors.New("la contraseña debe tener al menos 8 caracteres")
+	if len(password) < 12 {
+		return errors.New("la contraseña debe tener al menos 12 caracteres")
 	}
 
-	var hasLetter, hasDigit bool
+	var hasUpper, hasLower, hasDigit, hasSymbol bool
 	for _, ch := range password {
-		if unicode.IsLetter(ch) {
-			hasLetter = true
-		} else if unicode.IsDigit(ch) {
+		switch {
+		case unicode.IsUpper(ch):
+			hasUpper = true
+		case unicode.IsLower(ch):
+			hasLower = true
+		case unicode.IsDigit(ch):
 			hasDigit = true
+		case unicode.IsPunct(ch) || unicode.IsSymbol(ch):
+			hasSymbol = true
 		}
 	}
 
-	if !hasLetter || !hasDigit {
-		return errors.New("la contraseña debe contener al menos una letra y al menos un número")
+	if !hasUpper || !hasLower || !hasDigit || !hasSymbol {
+		return errors.New("la contraseña debe contener al menos una mayúscula, una minúscula, un número y un símbolo")
 	}
 
 	return nil

@@ -64,22 +64,37 @@ func TestAuth_MustChangePassword_EnforcementAndPolicy(t *testing.T) {
 		t.Errorf("esperaba code 'password_change_required', obtuvo '%s'", errPayload.Error.Code)
 	}
 
-	// 2. Intento de cambio con contraseña que incumple la política mínima (<8 chars o sin números) -> 400
-	weakBody, _ := json.Marshal(map[string]string{
+	// 2. Intento de cambio con contraseña que incumple la política mínima (<12 chars, ej. 10 chars) -> 400
+	weakBody10, _ := json.Marshal(map[string]string{
 		"current_password": initialPass,
-		"new_password":     "corta1",
+		"new_password":     "ClaveDiez1!", // 10 caracteres: rechazada por la API aunque se envíe vía curl/HTTP
 	})
-	reqWeak := httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewReader(weakBody))
-	reqWeak.Header.Set("Authorization", "Bearer "+token)
-	reqWeak.Header.Set("Content-Type", "application/json")
-	recWeak := httptest.NewRecorder()
-	env.Router.ServeHTTP(recWeak, reqWeak)
+	reqWeak10 := httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewReader(weakBody10))
+	reqWeak10.Header.Set("Authorization", "Bearer "+token)
+	reqWeak10.Header.Set("Content-Type", "application/json")
+	recWeak10 := httptest.NewRecorder()
+	env.Router.ServeHTTP(recWeak10, reqWeak10)
 
-	if recWeak.Code != http.StatusBadRequest {
-		t.Fatalf("esperaba 400 para clave que viola politica minima, obtuvo %d: %s", recWeak.Code, recWeak.Body.String())
+	if recWeak10.Code != http.StatusBadRequest {
+		t.Fatalf("esperaba 400 para clave de 10 caracteres que viola politica de 12 min, obtuvo %d: %s", recWeak10.Code, recWeak10.Body.String())
 	}
 
-	// 3. Cambio exitoso con clave robusta (cumple politica) -> 200 OK
+	// 2b. Intento de cambio con clave de 12 chars pero sin símbolo -> 400
+	noSymbolBody, _ := json.Marshal(map[string]string{
+		"current_password": initialPass,
+		"new_password":     "ClaveDoceSin12", // 14 chars pero sin símbolo
+	})
+	reqNoSymbol := httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewReader(noSymbolBody))
+	reqNoSymbol.Header.Set("Authorization", "Bearer "+token)
+	reqNoSymbol.Header.Set("Content-Type", "application/json")
+	recNoSymbol := httptest.NewRecorder()
+	env.Router.ServeHTTP(recNoSymbol, reqNoSymbol)
+
+	if recNoSymbol.Code != http.StatusBadRequest {
+		t.Fatalf("esperaba 400 para clave sin simbolo, obtuvo %d: %s", recNoSymbol.Code, recNoSymbol.Body.String())
+	}
+
+	// 3. Cambio exitoso con clave robusta (cumple politica: >=12 chars, mayuscula, minuscula, numero y simbolo) -> 200 OK
 	newPass := "MiNuevaClaveSegura2026!"
 	validBody, _ := json.Marshal(map[string]string{
 		"current_password": initialPass,

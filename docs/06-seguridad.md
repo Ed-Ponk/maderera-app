@@ -182,9 +182,9 @@ Esto garantiza que la memoria dedicada a autenticación jamás supere los 128 MB
 
 ### 3.2 Política Mínima de Contraseñas
 
-- **Longitud mínima:** 8 caracteres.
-- **Composición:** Al menos una letra (mayúscula o minúscula) y al menos un número.
-- **Sin expiración periódica forzada:** La rotación periódica arbitraria induce contraseñas predecibles (p. ej. `Maderera2026!`). Se exige cambio solo ante sospecha de compromiso.
+- **Longitud mínima:** 12 caracteres.
+- **Composición:** Al menos una letra mayúscula, una letra minúscula, un número y un símbolo/signo de puntuación. Validada de forma estricta y única en el backend (`platform/auth/password.go`), reflejada visualmente en el frontend.
+- **Sin expiración periódica forzada:** La rotación periódica arbitraria induce contraseñas predecibles (p. ej. `Maderera2026!`). Se exige cambio solo ante sospecha de compromiso o restablecimiento por el Dueño.
 
 ### 3.3 Restablecimiento sin Correo Electrónico
 

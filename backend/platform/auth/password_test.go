@@ -107,24 +107,31 @@ func TestArgon2id_DummyHashTiming_ComparableDuration(t *testing.T) {
 
 func TestPasswordPolicy(t *testing.T) {
 	tests := []struct {
+		name     string
 		password string
 		valid    bool
 	}{
-		{"corta1", false},            // < 8 chars
-		{"sololetras", false},        // no digits
-		{"12345678", false},          // no letters
-		{"Valida2026", true},         // valid
-		{"clave_segura_1", true},     // valid
+		{"corta_menos_12", "Corta123!", false},                     // 9 chars (< 12)
+		{"diez_caracteres", "ClaveDiez1!", false},                   // 10 chars (< 12)
+		{"once_caracteres", "ClaveOnce1!", false},                  // 11 chars (< 12)
+		{"sin_mayuscula", "contrasena123!", false},                  // no upper
+		{"sin_minuscula", "CONTRASENA123!", false},                  // no lower
+		{"sin_numero", "ContrasenaValida!", false},                  // no digit
+		{"sin_simbolo", "ContrasenaValida12", false},                // no symbol
+		{"valida_12_chars", "Valida2026!A", true},                   // exactly 12 chars
+		{"valida_larga", "ContraseñaMuySegura2026#", true},           // > 12 chars
 	}
 
 	for _, tc := range tests {
-		err := auth.ValidatePasswordPolicy(tc.password)
-		if tc.valid && err != nil {
-			t.Errorf("esperaba clave '%s' valida, pero dio error: %v", tc.password, err)
-		}
-		if !tc.valid && err == nil {
-			t.Errorf("esperaba clave '%s' invalida, pero paso", tc.password)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			err := auth.ValidatePasswordPolicy(tc.password)
+			if tc.valid && err != nil {
+				t.Errorf("esperaba clave '%s' valida, pero dio error: %v", tc.password, err)
+			}
+			if !tc.valid && err == nil {
+				t.Errorf("esperaba clave '%s' invalida, pero paso", tc.password)
+			}
+		})
 	}
 }
 
