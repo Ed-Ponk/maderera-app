@@ -108,6 +108,42 @@ var catalog = map[Code]ErrorDefinition{
 		HTTPStatus: http.StatusConflict,
 		Message:    "Ya existe una sede registrada con este código.",
 	},
+	CodeConflict: {
+		HTTPStatus: http.StatusConflict,
+		Message:    "Conflicto con el estado actual del recurso.",
+	},
+	CodeVariantHasMovements: {
+		HTTPStatus: http.StatusConflict,
+		Message:    "No se pueden modificar los atributos de una variante que ya posee movimientos históricos.",
+	},
+	CodeEnumOptionInUse: {
+		HTTPStatus: http.StatusConflict,
+		Message:    "La opción de enumeración no puede ser eliminada o modificada porque está en uso por una o más variantes.",
+	},
+	CodeProductTypeNotFound: {
+		HTTPStatus: http.StatusNotFound,
+		Message:    "El tipo de producto solicitado no existe.",
+	},
+	CodeProductNotFound: {
+		HTTPStatus: http.StatusNotFound,
+		Message:    "El producto solicitado no existe.",
+	},
+	CodeVariantNotFound: {
+		HTTPStatus: http.StatusNotFound,
+		Message:    "La variante solicitada no existe.",
+	},
+	CodeDuplicateVariant: {
+		HTTPStatus: http.StatusConflict,
+		Message:    "Ya existe una variante con la misma clave canónica de atributos para este tipo de producto.",
+	},
+	CodeCannotDeactivateWithActiveVariants: {
+		HTTPStatus: http.StatusConflict,
+		Message:    "No se puede desactivar un producto que posee variantes activas.",
+	},
+	CodeCannotDeactivateWithActiveProducts: {
+		HTTPStatus: http.StatusConflict,
+		Message:    "No se puede desactivar un tipo de producto con productos activos asociados.",
+	},
 }
 
 func New(code Code) *DomainError {

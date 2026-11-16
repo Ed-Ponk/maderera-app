@@ -28,4 +28,13 @@ const (
 	CodeCannotChangeRoleLastOwner Code = "cannot_change_role_last_owner"
 	CodeEmailAlreadyExists     Code = "email_already_exists"
 	CodeWarehouseCodeAlreadyExists Code = "warehouse_code_already_exists"
+	CodeConflict                   Code = "conflict"
+	CodeVariantHasMovements        Code = "variant_has_movements"
+	CodeEnumOptionInUse            Code = "enum_option_in_use"
+	CodeProductTypeNotFound        Code = "product_type_not_found"
+	CodeProductNotFound            Code = "product_not_found"
+	CodeVariantNotFound            Code = "variant_not_found"
+	CodeDuplicateVariant           Code = "duplicate_variant"
+	CodeCannotDeactivateWithActiveVariants Code = "cannot_deactivate_with_active_variants"
+	CodeCannotDeactivateWithActiveProducts Code = "cannot_deactivate_with_active_products"
 )
