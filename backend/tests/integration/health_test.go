@@ -23,7 +23,12 @@ func TestHealthEndpoint_Integration(t *testing.T) {
 	isCI := os.Getenv("CI") == "true" || os.Getenv("CI") == "1"
 	skipIntegration := os.Getenv("SKIP_INTEGRATION") == "1"
 
-	if skipIntegration && !isCI {
+	if isCI && skipIntegration {
+		t.Fatalf("FALLO DE SEGURIDAD EN CI: SKIP_INTEGRATION=1 está estrictamente prohibido en entornos de integración continua (CI=true)")
+		return
+	}
+
+	if skipIntegration {
 		t.Skip("Omitiendo prueba con testcontainers por SKIP_INTEGRATION=1 explicito")
 		return
 	}
