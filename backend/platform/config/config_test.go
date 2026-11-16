@@ -65,11 +65,6 @@ func TestConfig_JWTSecret_Validation(t *testing.T) {
 			expectErr: true,
 		},
 		{
-			name:      "secreto igual al ejemplo predeterminado debe fallar",
-			secret:    config.ExampleJWTSecret,
-			expectErr: true,
-		},
-		{
 			name:      "secreto valido de 64 caracteres debe pasar",
 			secret:    validSecret,
 			expectErr: false,
@@ -92,4 +87,48 @@ func TestConfig_JWTSecret_Validation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConfig_Production_RejectsExampleSecrets(t *testing.T) {
+	setupProd := func() {
+		os.Clearenv()
+		os.Setenv("ENVIRONMENT", "production")
+		os.Setenv("DATABASE_URL", "postgres://maderera_app:prod_pass@127.0.0.1:5432/maderera_db?sslmode=require")
+		os.Setenv("DB_APP_PASSWORD", "prod_pass")
+		os.Setenv("DB_MIGRATOR_PASSWORD", "mig_pass")
+		os.Setenv("JWT_SECRET", validSecret)
+		os.Setenv("INITIAL_OWNER_PASSWORD", "ClaveDuenoReal2026!")
+	}
+
+	t.Run("falla si INITIAL_OWNER_PASSWORD es el valor de ejemplo", func(t *testing.T) {
+		setupProd()
+		os.Setenv("INITIAL_OWNER_PASSWORD", config.ExampleInitialOwnerPassword)
+
+		_, err := config.Load()
+		if err == nil {
+			t.Fatal("esperaba fallo en produccion por INITIAL_OWNER_PASSWORD de ejemplo, pero paso")
+		}
+	})
+
+	t.Run("falla si JWT_SECRET es el valor de ejemplo", func(t *testing.T) {
+		setupProd()
+		os.Setenv("JWT_SECRET", config.ExampleJWTSecret)
+
+		_, err := config.Load()
+		if err == nil {
+			t.Fatal("esperaba fallo en produccion por JWT_SECRET de ejemplo, pero paso")
+		}
+	})
+
+	t.Run("pasa en produccion con secretos reales y robustos", func(t *testing.T) {
+		setupProd()
+
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatalf("esperaba carga exitosa en produccion con secretos reales, fallo: %v", err)
+		}
+		if cfg.Environment != "production" {
+			t.Errorf("esperaba environment=production, obtuvo %s", cfg.Environment)
+		}
+	})
 }

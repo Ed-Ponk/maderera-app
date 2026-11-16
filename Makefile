@@ -1,4 +1,5 @@
-.PHONY: help check-env up down logs reset-db run-api run-web test test-arch build migrate clean
+SHELL := /bin/bash
+.PHONY: help check-env check-docker up down logs reset-db run-api run-web test test-arch build migrate clean
 
 ENV_FILE ?= .env
 
@@ -50,6 +51,18 @@ check-env:
 		esac; \
 	fi
 
+check-docker:
+	@if [ "$$SKIP_INTEGRATION" = "1" ] && [ "$$CI" != "true" ] && [ "$$CI" != "1" ]; then \
+		echo "==> SKIP_INTEGRATION=1 detectado: Omitiendo verificacion de Docker daemon."; \
+	else \
+		docker info >/dev/null 2>&1 || { \
+			echo "ERROR: Docker daemon no esta corriendo o no es accesible." >&2; \
+			echo "Para ejecutar pruebas sin Docker (fuera de CI), use: SKIP_INTEGRATION=1 make test" >&2; \
+			exit 1; \
+		}; \
+		echo "==> Docker daemon accesible y operativo."; \
+	fi
+
 up: check-env
 	$(COMPOSE) up -d db
 
@@ -77,9 +90,31 @@ run-api: check-env
 run-web:
 	cd frontend && npm start
 
-test: check-env
-	$(WITH_ENV) cd backend && go test -v -count=1 -race ./...
+test: check-env check-docker
+	@echo "==> Ejecutando pruebas de Backend..."
+	@set -o pipefail; \
+	TMP_LOG=$$(mktemp); \
+	$(WITH_ENV) cd backend && go test -v -count=1 -race ./... 2>&1 | tee "$$TMP_LOG"; \
+	GO_EXIT=$$?; \
+	PASS_COUNT=$$(grep -c -E "^[[:space:]]*--- PASS:" "$$TMP_LOG" || true); \
+	FAIL_COUNT=$$(grep -c -E "^[[:space:]]*--- FAIL:" "$$TMP_LOG" || true); \
+	SKIP_COUNT=$$(grep -c -E "^[[:space:]]*--- SKIP:" "$$TMP_LOG" || true); \
+	rm -f "$$TMP_LOG"; \
+	echo ""; \
+	echo "==> Resumen Backend: PASS: $$PASS_COUNT | FAIL: $$FAIL_COUNT | SKIP: $$SKIP_COUNT"; \
+	if [ "$$GO_EXIT" -ne 0 ]; then \
+		echo "ERROR: Fallaron pruebas en backend (exit code $$GO_EXIT)" >&2; \
+		exit $$GO_EXIT; \
+	fi; \
+	if [ "$$SKIP_COUNT" -gt 0 ] && [ "$$SKIP_INTEGRATION" != "1" ]; then \
+		echo "ERROR: Se detectaron pruebas omitidas (SKIP: $$SKIP_COUNT) sin SKIP_INTEGRATION=1 explicito." >&2; \
+		exit 1; \
+	fi
+	@echo ""
+	@echo "==> Validando fronteras arquitectonicas de Frontend..."
 	cd frontend && npm run lint:boundaries
+	@echo ""
+	@echo "==> Ejecutando pruebas de Frontend..."
 	cd frontend && npm test
 
 test-arch:

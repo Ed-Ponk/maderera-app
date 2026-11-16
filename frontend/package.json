@@ -12,7 +12,7 @@
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
     "lint:boundaries": "node scripts/check-import-boundaries.mjs",
-    "test": "node --test tests/**/*.test.mjs"
+    "test": "npx esbuild tests/unit/real-code.test.ts --bundle --platform=node --format=esm --packages=external --outfile=tests/.compiled/real-code.test.mjs && node --test tests/.compiled/real-code.test.mjs && node --test tests/auth-flow.test.mjs"
   },
   "dependencies": {
     "@angular/animations": "^18.2.13",

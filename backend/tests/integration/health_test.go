@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -19,9 +20,16 @@ import (
 func TestHealthEndpoint_Integration(t *testing.T) {
 	ctx := context.Background()
 
+	isCI := os.Getenv("CI") == "true" || os.Getenv("CI") == "1"
+	skipIntegration := os.Getenv("SKIP_INTEGRATION") == "1"
+
 	testDB, err := testdb.SetupPostgres(ctx)
 	if err != nil {
-		t.Skipf("Omitiendo prueba con testcontainers (Docker daemon no accesible en este entorno): %v", err)
+		if skipIntegration && !isCI {
+			t.Skipf("Omitiendo prueba con testcontainers por SKIP_INTEGRATION=1 explicito: %v", err)
+			return
+		}
+		t.Fatalf("FALLO CRITICO: Docker no es accesible para pruebas de integracion y SKIP_INTEGRATION no esta activo (en CI esta prohibido omitir): %v", err)
 		return
 	}
 	defer func() {

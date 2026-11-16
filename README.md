@@ -146,10 +146,10 @@ make reset-db
 ### 3. Login del Dueño Inicial y Cambio Obligatorio de Contraseña
 1. Abre en tu navegador `http://localhost:4200` (con DevTools a 375 px para emular móvil).
 2. Inicia sesión con el correo y contraseña inicial configurados en tu archivo `.env`:
-   - Correo: el valor de `$INITIAL_OWNER_EMAIL` (por defecto `dueno@madererasjt.pe`).
-   - Contraseña: el valor de `$INITIAL_OWNER_PASSWORD` (por defecto `CambiarEnPrimerInicio2026!`).
+   - Correo: el valor configurado en `$INITIAL_OWNER_EMAIL`.
+   - Contraseña: el valor configurado en `$INITIAL_OWNER_PASSWORD`.
 3. El sistema detecta `must_change_password: true` y te redirige a `/cambiar-clave`.
-4. Ingresa una nueva contraseña robusta de al menos 12 caracteres (con mayúscula, minúscula, número y símbolo, ej. `SanJudasTadeo2026!`) y guarda. Serás redirigido al panel con sesión activa en memoria.
+4. Ingresa una nueva contraseña que cumpla con la política (mínimo 12 caracteres, mayúscula, minúscula, número y símbolo) y guarda. Serás redirigido al panel con sesión activa en memoria.
 
 ### 4. Crear Colaborador y Obtener Clave Temporal Segura
 1. Ingresa a **Usuarios** (`/usuarios`) y presiona "+ Nuevo Usuario".
@@ -157,11 +157,11 @@ make reset-db
 3. El servidor genera una contraseña temporal segura con `crypto/rand` y la muestra en un modal con advertencia de un solo uso. Cópiala.
 
 ### 5. Verificar Auditoría en Base de Datos (Sin Fuga de Secretos)
-Ejecuta la consulta en el contenedor `maderera_db_dev` utilizando las variables de tu archivo `.env`:
+Ejecuta la consulta en el contenedor `maderera_db_dev` utilizando las variables de entorno del contenedor (`DB_APP_PASSWORD`, `DB_APP_USER` y `POSTGRES_DB`):
 ```bash
-docker exec -i maderera_db_dev sh -c 'PGPASSWORD="$DB_APP_PASSWORD" psql -U "$DB_APP_USER" -d "$DB_NAME" -c "SELECT entity_type, action, diff FROM audit_log ORDER BY id DESC LIMIT 1;"'
+docker exec -i maderera_db_dev sh -c 'PGPASSWORD="$DB_APP_PASSWORD" psql -U "$DB_APP_USER" -d "$POSTGRES_DB" -c "SELECT entity_type, action, old_data, new_data, created_at FROM audit_log ORDER BY created_at DESC LIMIT 1;"'
 ```
-*Comprueba que el JSON del campo `diff` registra la creación pero **nunca incluye** `password_hash`, tokens ni claves temporales.*
+*Comprueba que los datos JSON de `new_data` registran la creación pero **nunca incluyen** `password_hash`, tokens ni claves temporales.*
 
 ### 6. Protección del Último Dueño
 En `/usuarios`, intenta desactivar o cambiar de rol al Dueño actual (el único activo en el sistema). El sistema rechaza la operación con `409 Conflict` (`cannot_deactivate_last_owner`), impidiendo que el negocio quede sin administración.

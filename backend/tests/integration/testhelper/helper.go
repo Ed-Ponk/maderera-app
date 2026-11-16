@@ -3,6 +3,7 @@ package testhelper
 import (
 	"context"
 	"net/http"
+	"os"
 	"testing"
 	"time"
 
@@ -33,9 +34,16 @@ func SetupTestEnv(t *testing.T) *TestEnv {
 	t.Helper()
 	ctx := context.Background()
 
+	isCI := os.Getenv("CI") == "true" || os.Getenv("CI") == "1"
+	skipIntegration := os.Getenv("SKIP_INTEGRATION") == "1"
+
 	testDB, err := testdb.SetupPostgres(ctx)
 	if err != nil {
-		t.Skipf("Omitiendo prueba de integracion (Docker daemon no accesible): %v", err)
+		if skipIntegration && !isCI {
+			t.Skipf("Omitiendo prueba de integracion por SKIP_INTEGRATION=1 explicito: %v", err)
+			return nil
+		}
+		t.Fatalf("FALLO CRITICO: Docker no es accesible para pruebas de integracion y SKIP_INTEGRATION no esta activo (en CI esta prohibido omitir): %v", err)
 		return nil
 	}
 	t.Cleanup(func() {
