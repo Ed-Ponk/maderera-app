@@ -67,6 +67,7 @@ import { Warehouse } from '../../core/models/warehouse.models';
 
           <div class="nav-links">
             <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">Inicio</a>
+            <a routerLink="/catalogo" routerLinkActive="active">Catálogo</a>
             @if (store.canViewHealthDetails()) {
               <a routerLink="/salud" routerLinkActive="active">Salud</a>
             }
