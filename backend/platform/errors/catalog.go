@@ -92,6 +92,22 @@ var catalog = map[Code]ErrorDefinition{
 		HTTPStatus: http.StatusInternalServerError,
 		Message:    "Error de comunicación con la base de datos.",
 	},
+	CodeCannotDeactivateLastOwner: {
+		HTTPStatus: http.StatusConflict,
+		Message:    "No se puede desactivar al único dueño activo del sistema.",
+	},
+	CodeCannotChangeRoleLastOwner: {
+		HTTPStatus: http.StatusConflict,
+		Message:    "No se puede cambiar el rol al único dueño activo del sistema.",
+	},
+	CodeEmailAlreadyExists: {
+		HTTPStatus: http.StatusConflict,
+		Message:    "Ya existe un usuario registrado con este correo electrónico.",
+	},
+	CodeWarehouseCodeAlreadyExists: {
+		HTTPStatus: http.StatusConflict,
+		Message:    "Ya existe una sede registrada con este código.",
+	},
 }
 
 func New(code Code) *DomainError {

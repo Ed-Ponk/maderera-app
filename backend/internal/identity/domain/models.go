@@ -19,6 +19,11 @@ type User struct {
 	UpdatedAt          time.Time
 }
 
+type UserWithWarehouses struct {
+	User
+	Warehouses []Warehouse
+}
+
 type Role struct {
 	ID          string
 	Description string

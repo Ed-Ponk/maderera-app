@@ -24,4 +24,8 @@ const (
 	CodeIdempotencyHashMismatch Code = "idempotency_hash_mismatch"
 	CodeNotFound               Code = "not_found"
 	CodeDatabaseError          Code = "database_error"
+	CodeCannotDeactivateLastOwner Code = "cannot_deactivate_last_owner"
+	CodeCannotChangeRoleLastOwner Code = "cannot_change_role_last_owner"
+	CodeEmailAlreadyExists     Code = "email_already_exists"
+	CodeWarehouseCodeAlreadyExists Code = "warehouse_code_already_exists"
 )

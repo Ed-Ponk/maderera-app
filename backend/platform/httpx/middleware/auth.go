@@ -101,3 +101,26 @@ func RequireAuth(jwtSecret string, userLookup UserLookup) func(http.Handler) htt
 		})
 	}
 }
+
+// RequireRole exige que el actor autenticado cuente con alguno de los roles autorizados.
+// Si no cuenta con el rol, responde HTTP 403 (CodePermissionDenied).
+func RequireRole(allowedRoles ...string) func(http.Handler) http.Handler {
+	roleSet := make(map[string]bool)
+	for _, r := range allowedRoles {
+		roleSet[r] = true
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			actor := ActorFromContext(r.Context())
+			if actor == nil {
+				response.Error(w, r, apperrors.New(apperrors.CodeUnauthenticated))
+				return
+			}
+			if !roleSet[actor.Role] {
+				response.Error(w, r, apperrors.New(apperrors.CodePermissionDenied))
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}

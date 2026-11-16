@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"maderera/backend/internal/identity/domain"
+	apperrors "maderera/backend/platform/errors"
 	"maderera/backend/platform/httpx/middleware"
 )
 
@@ -37,6 +38,12 @@ type UserRepository interface {
 	AssignUserWarehouses(ctx context.Context, userID uuid.UUID, warehouseIDs []uuid.UUID) error
 	UpdateRole(ctx context.Context, id uuid.UUID, newRole string) error
 	ReplaceUserWarehouses(ctx context.Context, userID uuid.UUID, warehouseIDs []uuid.UUID) error
+	ListUsersWithWarehouses(ctx context.Context) ([]domain.UserWithWarehouses, error)
+	UpdateUser(ctx context.Context, id uuid.UUID, fullName string, roleID string, isActive bool) error
+	DeactivateWithLastOwnerCheck(ctx context.Context, id uuid.UUID) error
+	ActivateUser(ctx context.Context, id uuid.UUID) error
+	UpdateRoleWithLastOwnerCheck(ctx context.Context, id uuid.UUID, newRole string) error
+	ResetPassword(ctx context.Context, id uuid.UUID, newHash string) error
 }
 
 type pgxUserRepository struct {
@@ -228,6 +235,250 @@ func (r *pgxUserRepository) ReplaceUserWarehouses(ctx context.Context, userID uu
 	return tx.Commit(ctx)
 }
 
+func (r *pgxUserRepository) ListUsersWithWarehouses(ctx context.Context) ([]domain.UserWithWarehouses, error) {
+	queryUsers := `
+		SELECT id, email, full_name, role_id, is_active, must_change_password, token_version, created_at, updated_at
+		FROM users
+		ORDER BY created_at ASC
+	`
+	rows, err := r.pool.Query(ctx, queryUsers)
+	if err != nil {
+		return nil, fmt.Errorf("error listando usuarios: %w", err)
+	}
+	defer rows.Close()
+
+	var users []domain.UserWithWarehouses
+	userMap := make(map[uuid.UUID]int)
+
+	for rows.Next() {
+		var u domain.UserWithWarehouses
+		if err := rows.Scan(
+			&u.ID, &u.Email, &u.FullName, &u.RoleID,
+			&u.IsActive, &u.MustChangePassword, &u.TokenVersion,
+			&u.CreatedAt, &u.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		u.Warehouses = []domain.Warehouse{}
+		userMap[u.ID] = len(users)
+		users = append(users, u)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	queryUserWarehouses := `
+		SELECT uw.user_id, w.id, w.code, w.name, w.address, w.is_main, w.is_active, w.created_at, w.updated_at
+		FROM user_warehouses uw
+		JOIN warehouses w ON uw.warehouse_id = w.id
+		ORDER BY w.name ASC
+	`
+	uwRows, err := r.pool.Query(ctx, queryUserWarehouses)
+	if err != nil {
+		return nil, fmt.Errorf("error consultando sedes asignadas a usuarios: %w", err)
+	}
+	defer uwRows.Close()
+
+	for uwRows.Next() {
+		var uid uuid.UUID
+		var w domain.Warehouse
+		if err := uwRows.Scan(
+			&uid, &w.ID, &w.Code, &w.Name, &w.Address, &w.IsMain, &w.IsActive, &w.CreatedAt, &w.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		if idx, exists := userMap[uid]; exists {
+			users[idx].Warehouses = append(users[idx].Warehouses, w)
+		}
+	}
+
+	return users, uwRows.Err()
+}
+
+func (r *pgxUserRepository) UpdateUser(ctx context.Context, id uuid.UUID, fullName string, roleID string, isActive bool) error {
+	query := `
+		UPDATE users
+		SET full_name = $2, role_id = $3, is_active = $4, updated_at = now()
+		WHERE id = $1
+	`
+	_, err := r.pool.Exec(ctx, query, id, fullName, roleID, isActive)
+	if err != nil {
+		return fmt.Errorf("error actualizando usuario: %w", err)
+	}
+	return nil
+}
+
+func (r *pgxUserRepository) DeactivateWithLastOwnerCheck(ctx context.Context, id uuid.UUID) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("error iniciando transaccion: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// 1. Obtener usuario objetivo con bloqueo FOR UPDATE
+	var roleID string
+	var isActive bool
+	err = tx.QueryRow(ctx, "SELECT role_id, is_active FROM users WHERE id = $1 FOR UPDATE", id).Scan(&roleID, &isActive)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return apperrors.New(apperrors.CodeNotFound)
+		}
+		return fmt.Errorf("error bloqueando usuario: %w", err)
+	}
+
+	if !isActive {
+		return nil // Ya inactivo, operacion idempotente
+	}
+
+	if roleID == "dueño" {
+		// Bloquear todos los dueños activos para serializar la verificación de la regla del último dueño
+		rows, err := tx.Query(ctx, "SELECT id FROM users WHERE role_id = 'dueño' AND is_active = true FOR UPDATE")
+		if err != nil {
+			return fmt.Errorf("error bloqueando dueños activos: %w", err)
+		}
+		var activeOwnerIDs []uuid.UUID
+		for rows.Next() {
+			var oid uuid.UUID
+			if err := rows.Scan(&oid); err != nil {
+				rows.Close()
+				return err
+			}
+			activeOwnerIDs = append(activeOwnerIDs, oid)
+		}
+		rows.Close()
+
+		if len(activeOwnerIDs) <= 1 {
+			return apperrors.New(apperrors.CodeCannotDeactivateLastOwner)
+		}
+	}
+
+	// 2. Desactivar e incrementar token_version para invalidar sesiones vigentes
+	_, err = tx.Exec(ctx, `
+		UPDATE users
+		SET is_active = false, token_version = token_version + 1, updated_at = now()
+		WHERE id = $1
+	`, id)
+	if err != nil {
+		return fmt.Errorf("error desactivando usuario: %w", err)
+	}
+
+	// 3. Revocar refresh tokens activos
+	_, err = tx.Exec(ctx, `
+		UPDATE refresh_tokens
+		SET is_revoked = true
+		WHERE user_id = $1 AND is_revoked = false
+	`, id)
+	if err != nil {
+		return fmt.Errorf("error revocando refresh tokens: %w", err)
+	}
+
+	return tx.Commit(ctx)
+}
+
+func (r *pgxUserRepository) ActivateUser(ctx context.Context, id uuid.UUID) error {
+	query := `
+		UPDATE users
+		SET is_active = true, token_version = token_version + 1, updated_at = now()
+		WHERE id = $1
+	`
+	_, err := r.pool.Exec(ctx, query, id)
+	if err != nil {
+		return fmt.Errorf("error activando usuario: %w", err)
+	}
+	return nil
+}
+
+func (r *pgxUserRepository) UpdateRoleWithLastOwnerCheck(ctx context.Context, id uuid.UUID, newRole string) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("error iniciando transaccion: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var currentRole string
+	var isActive bool
+	err = tx.QueryRow(ctx, "SELECT role_id, is_active FROM users WHERE id = $1 FOR UPDATE", id).Scan(&currentRole, &isActive)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return apperrors.New(apperrors.CodeNotFound)
+		}
+		return fmt.Errorf("error bloqueando usuario: %w", err)
+	}
+
+	if currentRole == newRole {
+		return nil
+	}
+
+	if currentRole == "dueño" && newRole != "dueño" && isActive {
+		rows, err := tx.Query(ctx, "SELECT id FROM users WHERE role_id = 'dueño' AND is_active = true FOR UPDATE")
+		if err != nil {
+			return fmt.Errorf("error bloqueando dueños activos: %w", err)
+		}
+		var activeOwnerIDs []uuid.UUID
+		for rows.Next() {
+			var oid uuid.UUID
+			if err := rows.Scan(&oid); err != nil {
+				rows.Close()
+				return err
+			}
+			activeOwnerIDs = append(activeOwnerIDs, oid)
+		}
+		rows.Close()
+
+		if len(activeOwnerIDs) <= 1 {
+			return apperrors.New(apperrors.CodeCannotChangeRoleLastOwner)
+		}
+	}
+
+	_, err = tx.Exec(ctx, `
+		UPDATE users
+		SET role_id = $2, token_version = token_version + 1, updated_at = now()
+		WHERE id = $1
+	`, id, newRole)
+	if err != nil {
+		return fmt.Errorf("error actualizando rol: %w", err)
+	}
+
+	_, err = tx.Exec(ctx, `
+		UPDATE refresh_tokens
+		SET is_revoked = true
+		WHERE user_id = $1 AND is_revoked = false
+	`, id)
+	if err != nil {
+		return fmt.Errorf("error revocando refresh tokens: %w", err)
+	}
+
+	return tx.Commit(ctx)
+}
+
+func (r *pgxUserRepository) ResetPassword(ctx context.Context, id uuid.UUID, newHash string) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("error iniciando transaccion: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	_, err = tx.Exec(ctx, `
+		UPDATE users
+		SET password_hash = $2, must_change_password = true, token_version = token_version + 1, updated_at = now()
+		WHERE id = $1
+	`, id, newHash)
+	if err != nil {
+		return fmt.Errorf("error reseteando contrasena: %w", err)
+	}
+
+	_, err = tx.Exec(ctx, `
+		UPDATE refresh_tokens
+		SET is_revoked = true
+		WHERE user_id = $1 AND is_revoked = false
+	`, id)
+	if err != nil {
+		return fmt.Errorf("error revocando refresh tokens: %w", err)
+	}
+
+	return tx.Commit(ctx)
+}
+
 // =============================================================================
 // WarehouseRepository
 // =============================================================================
@@ -235,7 +486,9 @@ func (r *pgxUserRepository) ReplaceUserWarehouses(ctx context.Context, userID uu
 type WarehouseRepository interface {
 	GetByID(ctx context.Context, id uuid.UUID) (*domain.Warehouse, error)
 	ListActive(ctx context.Context) ([]domain.Warehouse, error)
+	ListAll(ctx context.Context) ([]domain.Warehouse, error)
 	Create(ctx context.Context, w *domain.Warehouse) error
+	Update(ctx context.Context, id uuid.UUID, name string, address string, isActive bool) error
 }
 
 type pgxWarehouseRepository struct {
@@ -300,6 +553,42 @@ func (r *pgxWarehouseRepository) Create(ctx context.Context, w *domain.Warehouse
 	_, err := r.pool.Exec(ctx, query, w.ID, w.Code, w.Name, w.Address, w.IsMain, w.IsActive)
 	if err != nil {
 		return fmt.Errorf("error insertando sede: %w", err)
+	}
+	return nil
+}
+
+func (r *pgxWarehouseRepository) ListAll(ctx context.Context) ([]domain.Warehouse, error) {
+	query := `
+		SELECT id, code, name, address, is_main, is_active, created_at, updated_at
+		FROM warehouses
+		ORDER BY is_main DESC, name ASC
+	`
+	rows, err := r.pool.Query(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("error listando todas las sedes: %w", err)
+	}
+	defer rows.Close()
+
+	var list []domain.Warehouse
+	for rows.Next() {
+		var w domain.Warehouse
+		if err := rows.Scan(&w.ID, &w.Code, &w.Name, &w.Address, &w.IsMain, &w.IsActive, &w.CreatedAt, &w.UpdatedAt); err != nil {
+			return nil, err
+		}
+		list = append(list, w)
+	}
+	return list, rows.Err()
+}
+
+func (r *pgxWarehouseRepository) Update(ctx context.Context, id uuid.UUID, name string, address string, isActive bool) error {
+	query := `
+		UPDATE warehouses
+		SET name = $2, address = $3, is_active = $4, updated_at = now()
+		WHERE id = $1
+	`
+	_, err := r.pool.Exec(ctx, query, id, name, address, isActive)
+	if err != nil {
+		return fmt.Errorf("error actualizando sede: %w", err)
 	}
 	return nil
 }
