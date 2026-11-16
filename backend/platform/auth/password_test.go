@@ -127,3 +127,18 @@ func TestPasswordPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerateSecureTemporaryPassword(t *testing.T) {
+	for i := 0; i < 20; i++ {
+		pwd, err := auth.GenerateSecureTemporaryPassword()
+		if err != nil {
+			t.Fatalf("error inesperado generando clave temporal: %v", err)
+		}
+		if len(pwd) != 14 {
+			t.Errorf("longitud esperada 14, obtuvo %d (%s)", len(pwd), pwd)
+		}
+		if err := auth.ValidatePasswordPolicy(pwd); err != nil {
+			t.Errorf("clave temporal generada no cumple politica de contraseñas: %v (%s)", err, pwd)
+		}
+	}
+}

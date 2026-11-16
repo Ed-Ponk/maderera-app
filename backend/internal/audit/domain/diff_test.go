@@ -77,3 +77,57 @@ func TestAuditLog_BuildEntryFromDiff(t *testing.T) {
 		t.Errorf("address diff incorrecto: old=%v, new=%v", entry.OldData["address"], entry.NewData["address"])
 	}
 }
+
+func TestAuditLog_NoSensitiveDataInDiff(t *testing.T) {
+	actorID := uuid.New()
+	actor := &domain.ActorInfo{
+		ID:        &actorID,
+		Role:      "dueño",
+		IPAddress: "127.0.0.1",
+		UserAgent: "TestClient/1.0",
+	}
+
+	before := map[string]interface{}{
+		"email":              "usuario@madererasjt.pe",
+		"password_hash":      "$argon2id$v=19$m=65536,t=1,p=4$old_salt$old_hash",
+		"temporary_password": "OldTempPass123!",
+		"token":              "old-raw-token",
+		"refresh_token":      "old-refresh-token",
+		"role_id":            "ventas",
+	}
+
+	after := map[string]interface{}{
+		"email":              "usuario@madererasjt.pe",
+		"password_hash":      "$argon2id$v=19$m=65536,t=1,p=4$new_salt$new_hash",
+		"temporary_password": "NewTempPass456!",
+		"token":              "new-raw-token",
+		"refresh_token":      "new-refresh-token",
+		"role_id":            "administrativo",
+	}
+
+	entry := domain.BuildEntryFromDiff(
+		"user.updated",
+		actor,
+		"user",
+		"user-456",
+		nil,
+		before,
+		after,
+	)
+
+	// Validar que el diff contiene los cambios legítimos
+	if entry.OldData["role_id"] != "ventas" || entry.NewData["role_id"] != "administrativo" {
+		t.Errorf("role_id diff esperado")
+	}
+
+	// Validar que NINGÚN campo sensible se haya incluido en OldData ni en NewData
+	sensitiveKeys := []string{"password_hash", "temporary_password", "token", "refresh_token", "password", "token_hash", "access_token"}
+	for _, key := range sensitiveKeys {
+		if _, exists := entry.OldData[key]; exists {
+			t.Errorf("FALLA DE SEGURIDAD: '%s' encontrado en OldData de auditoria", key)
+		}
+		if _, exists := entry.NewData[key]; exists {
+			t.Errorf("FALLA DE SEGURIDAD: '%s' encontrado en NewData de auditoria", key)
+		}
+	}
+}

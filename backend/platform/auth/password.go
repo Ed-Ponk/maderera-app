@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 	"unicode"
 
@@ -154,4 +155,72 @@ func ValidatePasswordPolicy(password string) error {
 	}
 
 	return nil
+}
+
+// GenerateSecureTemporaryPassword genera una contraseña temporal de 14 caracteres
+// utilizando crypto/rand, combinando mayúsculas, minúsculas, dígitos y símbolos.
+// Cumple estrictamente con ValidatePasswordPolicy y no se escribe en logs.
+func GenerateSecureTemporaryPassword() (string, error) {
+	const (
+		upper   = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+		lower   = "abcdefghijkmnpqrstuvwxyz"
+		digits  = "23456789"
+		symbols = "!@#$%^&*()-_=+"
+	)
+	allChars := upper + lower + digits + symbols
+
+	bytes := make([]byte, 14)
+	b, err := cryptoRandInt(len(upper))
+	if err != nil {
+		return "", err
+	}
+	bytes[0] = upper[b]
+
+	b, err = cryptoRandInt(len(lower))
+	if err != nil {
+		return "", err
+	}
+	bytes[1] = lower[b]
+
+	b, err = cryptoRandInt(len(digits))
+	if err != nil {
+		return "", err
+	}
+	bytes[2] = digits[b]
+
+	b, err = cryptoRandInt(len(symbols))
+	if err != nil {
+		return "", err
+	}
+	bytes[3] = symbols[b]
+
+	for i := 4; i < 14; i++ {
+		idx, err := cryptoRandInt(len(allChars))
+		if err != nil {
+			return "", err
+		}
+		bytes[i] = allChars[idx]
+	}
+
+	for i := len(bytes) - 1; i > 0; i-- {
+		j, err := cryptoRandInt(i + 1)
+		if err != nil {
+			return "", err
+		}
+		bytes[i], bytes[j] = bytes[j], bytes[i]
+	}
+
+	res := string(bytes)
+	if err := ValidatePasswordPolicy(res); err != nil {
+		return "", err
+	}
+	return res, nil
+}
+
+func cryptoRandInt(max int) (int, error) {
+	nBig, err := rand.Int(rand.Reader, big.NewInt(int64(max)))
+	if err != nil {
+		return 0, fmt.Errorf("error generando entero seguro con crypto/rand: %w", err)
+	}
+	return int(nBig.Int64()), nil
 }
