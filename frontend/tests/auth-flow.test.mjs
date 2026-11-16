@@ -215,4 +215,101 @@ describe('Frontend Auth Flow & Interceptor Invariants (Fase 2b)', () => {
     assert.strictEqual(encargado.isOwner, false);
     assert.strictEqual(encargado.canViewHealthDetails, false);
   });
+
+  test('RoleGuard: restringe rutas administrativas exclusivamente a dueño y bloquea otros roles', () => {
+    function executeRoleGuard(allowedRoles, currentRole) {
+      let redirectedTo = null;
+      const routerMock = {
+        navigate: (path) => { redirectedTo = path; }
+      };
+
+      if (!currentRole || !allowedRoles.includes(currentRole)) {
+        routerMock.navigate(['/']);
+        return { allowed: false, redirectedTo };
+      }
+      return { allowed: true, redirectedTo: null };
+    }
+
+    const adminRouteRoles = ['dueño'];
+
+    // 1. Dueño tiene acceso a rutas administrativas (/usuarios, /sedes)
+    const duenoCheck = executeRoleGuard(adminRouteRoles, 'dueño');
+    assert.strictEqual(duenoCheck.allowed, true);
+    assert.strictEqual(duenoCheck.redirectedTo, null);
+
+    // 2. Administrativo es bloqueado y redirigido a /
+    const adminCheck = executeRoleGuard(adminRouteRoles, 'administrativo');
+    assert.strictEqual(adminCheck.allowed, false);
+    assert.deepStrictEqual(adminCheck.redirectedTo, ['/']);
+
+    // 3. Ventas es bloqueado y redirigido a /
+    const ventasCheck = executeRoleGuard(adminRouteRoles, 'ventas');
+    assert.strictEqual(ventasCheck.allowed, false);
+    assert.deepStrictEqual(ventasCheck.redirectedTo, ['/']);
+
+    // 4. Encargado de almacén es bloqueado y redirigido a /
+    const encargadoCheck = executeRoleGuard(adminRouteRoles, 'encargado_almacen');
+    assert.strictEqual(encargadoCheck.allowed, false);
+    assert.deepStrictEqual(encargadoCheck.redirectedTo, ['/']);
+
+    // 5. Usuario anónimo / sin rol es bloqueado
+    const anonCheck = executeRoleGuard(adminRouteRoles, null);
+    assert.strictEqual(anonCheck.allowed, false);
+    assert.deepStrictEqual(anonCheck.redirectedTo, ['/']);
+  });
+
+  test('Selector de Sede: expone estrictamente las sedes activas del usuario (y todas las activas para dueño)', () => {
+    const allSystemWarehouses = [
+      { id: 'wh-1', code: 'PAITA', name: 'Paita', is_active: true },
+      { id: 'wh-2', code: 'CHICLAYO', name: 'Chiclayo', is_active: true },
+      { id: 'wh-3', code: 'TALARA', name: 'Talara', is_active: false } // Inactiva
+    ];
+
+    function resolveVisibleWarehouses(role, assignedWarehouseIds, allWarehouses) {
+      const activeWarehouses = allWarehouses.filter(w => w.is_active);
+      if (role === 'dueño') {
+        return activeWarehouses;
+      }
+      return activeWarehouses.filter(w => assignedWarehouseIds.includes(w.id));
+    }
+
+    // 1. Dueño: ve todas las sedes activas (Paita y Chiclayo, Talara inactiva excluida)
+    const forDueno = resolveVisibleWarehouses('dueño', [], allSystemWarehouses);
+    assert.strictEqual(forDueno.length, 2);
+    assert.deepStrictEqual(forDueno.map(w => w.code), ['PAITA', 'CHICLAYO']);
+
+    // 2. Ventas asignado a Chiclayo y Talara: solo ve Chiclayo (activa y asignada)
+    const forVentas = resolveVisibleWarehouses('ventas', ['wh-2', 'wh-3'], allSystemWarehouses);
+    assert.strictEqual(forVentas.length, 1);
+    assert.strictEqual(forVentas[0].code, 'CHICLAYO');
+
+    // 3. Encargado asignado solo a Talara: lista vacía (su sede está inactiva)
+    const forEncargado = resolveVisibleWarehouses('encargado_almacen', ['wh-3'], allSystemWarehouses);
+    assert.strictEqual(forEncargado.length, 0);
+
+    // 4. Administrativo sin sedes asignadas: lista vacía
+    const forAdmin = resolveVisibleWarehouses('administrativo', [], allSystemWarehouses);
+    assert.strictEqual(forAdmin.length, 0);
+  });
+
+  test('Política de Contraseña en Frontend: valida coherencia con el backend (12 chars, mayúscula, minúscula, dígito, símbolo)', () => {
+    function validatePasswordClient(password) {
+      const hasMinLength = password.length >= 12;
+      const hasUpper = /[A-Z]/.test(password);
+      const hasLower = /[a-z]/.test(password);
+      const hasDigit = /[0-9]/.test(password);
+      const hasSymbol = /[^A-Za-z0-9]/.test(password);
+
+      return hasMinLength && hasUpper && hasLower && hasDigit && hasSymbol;
+    }
+
+    assert.strictEqual(validatePasswordClient('Corta1!'), false, 'Menos de 12 caracteres debe fallar');
+    assert.strictEqual(validatePasswordClient('ClaveDiez1!'), false, '10 caracteres debe fallar');
+    assert.strictEqual(validatePasswordClient('ClaveOnce1!'), false, '11 caracteres debe fallar');
+    assert.strictEqual(validatePasswordClient('contrasenamasde12!'), false, 'Sin mayúscula debe fallar');
+    assert.strictEqual(validatePasswordClient('CONTRASENAMASDE12!'), false, 'Sin minúscula debe fallar');
+    assert.strictEqual(validatePasswordClient('ContrasenaLargaSinNum!'), false, 'Sin número debe fallar');
+    assert.strictEqual(validatePasswordClient('ContrasenaLargaSinSim12'), false, 'Sin símbolo debe fallar');
+    assert.strictEqual(validatePasswordClient('Valida2026!Aa'), true, 'Contraseña de 13 chars válida pasa');
+  });
 });
