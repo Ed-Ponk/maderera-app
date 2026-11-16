@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -59,7 +60,7 @@ func TestStockBalance_ApplyDelta(t *testing.T) {
 	t.Run("decremento rechazado si saldo insuficiente y allowNegative es false", func(t *testing.T) {
 		sb, _ := domain.NewStockBalance(variantID, warehouseID, 5, now)
 		newStock, err := sb.ApplyDelta(-10, false, now)
-		if err != domain.ErrInsufficientStock {
+		if !errors.Is(err, domain.ErrInsufficientStock) {
 			t.Errorf("esperaba ErrInsufficientStock, obtuvo: %v", err)
 		}
 		// Invariante: ante error el saldo no muta
@@ -99,7 +100,7 @@ func TestStockBalance_ApplyDelta(t *testing.T) {
 
 		// 1. Empeorar deficit (-10 + -5 = -15) -> debe rechazarse porque newStock < currentStock
 		_, err := sb.ApplyDelta(-5, false, now)
-		if err != domain.ErrInsufficientStock {
+		if !errors.Is(err, domain.ErrInsufficientStock) {
 			t.Errorf("esperaba rechazar empeoramiento de deficit con ErrInsufficientStock, obtuvo: %v", err)
 		}
 		if sb.CurrentStock != -10 {

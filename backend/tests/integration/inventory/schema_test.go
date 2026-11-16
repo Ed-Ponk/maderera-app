@@ -1,7 +1,9 @@
 package inventory_test
 
 import (
+	"bytes"
 	"database/sql"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -764,6 +766,79 @@ func TestInventorySchema_OutboxDeduplication_OnConflictMatchingPredicate(t *test
 	}
 	if tag.RowsAffected() != 0 {
 		t.Errorf("esperaba 0 filas afectadas por DO NOTHING, obtuvo: %d", tag.RowsAffected())
+	}
+}
+
+// 12. Verificación de que el orden de bytes en Go coincide exactamente con ORDER BY de PostgreSQL para UUIDs
+func TestInventorySchema_UUIDByteOrderMatchesPostgresOrderBy(t *testing.T) {
+	env := testhelper.SetupTestEnv(t)
+	if env == nil {
+		return
+	}
+
+	// Generar 30 UUIDs aleatorios con distribución variada (incluyendo bytes altos >= 0x80)
+	rawUUIDs := make([]uuid.UUID, 30)
+	for i := 0; i < 30; i++ {
+		rawUUIDs[i] = uuid.New()
+	}
+
+	// 1. Ordenar en Go usando bytes.Compare lexicográfico (orden canónico de ConsolidateLines)
+	goSorted := make([]uuid.UUID, len(rawUUIDs))
+	copy(goSorted, rawUUIDs)
+	sort.Slice(goSorted, func(i, j int) bool {
+		return bytes.Compare(goSorted[i][:], goSorted[j][:]) < 0
+	})
+
+	// 2. Ordenar en PostgreSQL mediante ORDER BY id ASC
+	rows, err := env.Pool.Query(env.Ctx, `
+		SELECT u FROM unnest($1::uuid[]) AS u ORDER BY u ASC
+	`, rawUUIDs)
+	if err != nil {
+		t.Fatalf("error consultando orden de UUID en PostgreSQL: %v", err)
+	}
+	defer rows.Close()
+
+	var pgSorted []uuid.UUID
+	for rows.Next() {
+		var u uuid.UUID
+		if err := rows.Scan(&u); err != nil {
+			t.Fatalf("error leyendo UUID de PostgreSQL: %v", err)
+		}
+		pgSorted = append(pgSorted, u)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("error iterando filas: %v", err)
+	}
+
+	if len(pgSorted) != len(goSorted) {
+		t.Fatalf("longitud devuelta por postgres (%d) no coincide con go (%d)", len(pgSorted), len(goSorted))
+	}
+
+	// 3. Comparar posición a posición
+	for i := 0; i < len(goSorted); i++ {
+		if goSorted[i] != pgSorted[i] {
+			t.Fatalf("discrepancia de orden en posicion %d: Go tiene %s, PostgreSQL ordeno %s",
+				i, goSorted[i], pgSorted[i])
+		}
+	}
+}
+
+// 13. Migración 00005: requires_reference existe en movement_reasons y venta_mostrador = true
+func TestInventorySchema_MovementReasons_RequiresReferenceColumn(t *testing.T) {
+	env := testhelper.SetupTestEnv(t)
+	if env == nil {
+		return
+	}
+
+	var requiresRef bool
+	err := env.Pool.QueryRow(env.Ctx, `
+		SELECT requires_reference FROM movement_reasons WHERE code = 'venta_mostrador'
+	`).Scan(&requiresRef)
+	if err != nil {
+		t.Fatalf("error consultando requires_reference en venta_mostrador: %v", err)
+	}
+	if !requiresRef {
+		t.Fatal("venta_mostrador debio tener requires_reference = true tras migracion 00005")
 	}
 }
 

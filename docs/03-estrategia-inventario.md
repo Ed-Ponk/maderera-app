@@ -343,6 +343,17 @@ El orden de bloqueo es:
 
 Las líneas se actualizan después, en el orden que convenga (por ejemplo, el orden del request). Lo importante es que **todos los locks se toman antes de la primera actualización**.
 
+### 2.6.1 Consolidación de líneas y decisión sobre delta neto cero
+
+Al procesar un documento con múltiples líneas, el caso de uso y el dominio ejecutan la función `ConsolidateLines` previo a cualquier interacción con la base de datos:
+
+1. **Agrupación y suma algebraica:** Agrupa las líneas correspondientes a la misma partición física `(variant_id, warehouse_id)` sumando algebraicamente sus `quantity_delta`.
+2. **Rechazo de delta neto cero (`ErrZeroConsolidatedDelta`):** Si la suma neta consolidada para cualquier par `(variante, sede)` resulta exactamente en cero (por ejemplo, si un documento incluye líneas de +10 y -10 que se anulan entre sí para la misma variante y sede), el dominio rechaza la operación inmediatamente con `ErrZeroConsolidatedDelta` (`validation_error`).
+   - **Justificación en Fase 4:** En movimientos unitarios locales (ingreso, salida, ajuste, apertura), registrar líneas compensatorias que culminan en un delta cero carece de sentido operativo. Procesarlas bloquearía inútilmente la fila de `stock_balances` (`SELECT ... FOR UPDATE`), saturaría la concurrencia y sembraría líneas en el kardex sin efecto real sobre el inventario.
+   - **Revisión en Fase 5 (Transferencias y Cortes):** En la Fase 5 se introducen movimientos entre sedes y transformaciones físicas. Dado que la consolidación particiona estrictamente por `(variant_id, warehouse_id)`, las transferencias inter-sede no se ven afectadas: la sede origen consolida a `-X` y la sede destino consolida a `+X` (dos claves físicas distintas). Para los cortes dentro de la misma sede (donde una plancha/variante original sale con `-1` y varias piezas/variantes resultantes ingresan con `+k`), cada variante tiene su propio `variant_id` y por ende ninguna consolida a cero. En la Fase 5 se revisará si algún proceso de reclasificación o conversión intra-variante excepcional justifica flexibilizar esta regla.
+3. **Orden canónico anti-deadlock:** Retorna las claves `StockKey` ordenadas lexicográficamente por sus bytes binarios (`bytes.Compare(v1[:], v2[:])`), garantizando un orden idéntico al `ORDER BY variant_id ASC, warehouse_id ASC` de PostgreSQL.
+
+
 Casos especiales:
 
 - **Transferencia:** se bloquean las filas de origen y destino de cada variante, ordenadas por variante y sede. La dirección no altera el orden. Si Paita < Talara, una transferencia Paita → Talara y otra Talara → Paita bloquean primero Paita; no hay deadlock.

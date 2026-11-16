@@ -34,7 +34,7 @@ func (d MovementDocument) Validate(reason *MovementReason) error {
 		return ErrEmptyUserID
 	}
 
-	// Validación de reversión
+	// Validación de reversión en cabecera
 	if d.DocumentType == MovementTypeReversion {
 		if d.ReversalOfID == nil || *d.ReversalOfID == uuid.Nil {
 			return ErrMissingReversalTarget
@@ -43,16 +43,20 @@ func (d MovementDocument) Validate(reason *MovementReason) error {
 
 	// Validación del motivo contra el tipo de documento
 	if reason != nil {
+		if err := reason.Validate(); err != nil {
+			return err
+		}
+		if !reason.IsActive {
+			return ErrInactiveReason
+		}
 		if reason.AppliesTo != d.DocumentType {
 			return ErrReasonNotApplicable
 		}
 		if reason.RequiresObservation && strings.TrimSpace(d.Observations) == "" {
 			return ErrObservationRequired
 		}
-		if d.DocumentType == MovementTypeSalida && reason.Code == "venta_mostrador" {
-			if strings.TrimSpace(d.ReferenceText) == "" {
-				return ErrReferenceRequired
-			}
+		if reason.RequiresReference && strings.TrimSpace(d.ReferenceText) == "" {
+			return ErrReferenceRequired
 		}
 	}
 
@@ -88,15 +92,36 @@ func (l MovementLine) Validate(doc *MovementDocument) error {
 			return ErrWarehouseMismatch
 		}
 
+		// Coherencia de ReversesLineID: obligatorio en reversiones, prohibido en los demás
+		if doc.DocumentType == MovementTypeReversion {
+			if l.ReversesLineID == nil || *l.ReversesLineID == uuid.Nil {
+				return ErrReversionLineRequiresTarget
+			}
+		} else {
+			if l.ReversesLineID != nil && *l.ReversesLineID != uuid.Nil {
+				return ErrNonReversionLineCannotHaveTarget
+			}
+		}
+
 		// Coherencia de signo según tipo de documento
 		switch doc.DocumentType {
 		case MovementTypeIngreso, MovementTypeApertura:
 			if l.QuantityDelta <= 0 {
-				return errorsNew("ingreso y apertura exigen quantity_delta positivo")
+				return ErrPositiveDeltaRequired
 			}
 		case MovementTypeSalida:
 			if l.QuantityDelta >= 0 {
-				return errorsNew("salida exige quantity_delta negativo")
+				return ErrNegativeDeltaRequired
+			}
+		}
+
+		// Regla de salida sin stock: solo en salidas y exige observación obligatoria
+		if l.IsUnstockedExit {
+			if doc.DocumentType != MovementTypeSalida {
+				return ErrUnstockedExitMustBeSalida
+			}
+			if strings.TrimSpace(doc.Observations) == "" {
+				return ErrUnstockedExitRequiresObservation
 			}
 		}
 	}
@@ -104,9 +129,25 @@ func (l MovementLine) Validate(doc *MovementDocument) error {
 	return nil
 }
 
+// MarkIfUnstocked evalúa si la línea de salida provocará stock negativo.
+// Si la sede lo permite, marca IsUnstockedExit = true; si no, rechaza con ErrInsufficientStock.
+func (l *MovementLine) MarkIfUnstocked(currentStock int, allowNegative bool) error {
+	if l.QuantityDelta >= 0 {
+		return nil
+	}
+	resultingStock := currentStock + l.QuantityDelta
+	if resultingStock < 0 {
+		if !allowNegative {
+			return ErrInsufficientStock
+		}
+		l.IsUnstockedExit = true
+	}
+	return nil
+}
+
 func (l MovementLine) ValidateReversion(origLine *MovementLine) error {
 	if origLine == nil {
-		return errorsNew("original line to reverse cannot be nil")
+		return ErrNilOriginalLine
 	}
 	if l.VariantID != origLine.VariantID {
 		return ErrMismatchedReversionVariant
@@ -147,7 +188,7 @@ func ConsolidateLines(lines []MovementLine) (map[StockKey]int, []StockKey, error
 		consolidated[key] += l.QuantityDelta
 	}
 
-	// Verificar que ninguna variante consolide a delta cero
+	// Verificar que ninguna variante consolide a delta neto cero
 	for _, totalDelta := range consolidated {
 		if totalDelta == 0 {
 			return nil, nil, ErrZeroConsolidatedDelta
@@ -171,17 +212,40 @@ func ConsolidateLines(lines []MovementLine) (map[StockKey]int, []StockKey, error
 	return consolidated, keys, nil
 }
 
-// VerifyAndApplyConsolidatedStock valida y aplica la suma neta consolidada sobre el balance correspondiente.
-// La verificación de suficiencia de saldo opera sobre el total consolidado, no línea por línea.
+// VerifyAndApplyConsolidatedStock valida exhaustivamente todos los deltas consolidados primero
+// y aplica las mutaciones solo si todo es válido, previniendo mutaciones parciales en memoria.
 func VerifyAndApplyConsolidatedStock(balances map[StockKey]*StockBalance, consolidated map[StockKey]int, allowNegative bool, now time.Time) error {
+	type plannedUpdate struct {
+		balance        *StockBalance
+		resultingStock int
+	}
+
+	plan := make([]plannedUpdate, 0, len(consolidated))
+
+	// Fase 1: Validación previa completa (cero mutación de saldos)
 	for key, delta := range consolidated {
 		bal, ok := balances[key]
 		if !ok || bal == nil {
-			return errorsNew("missing stock balance for variant and warehouse")
+			return ErrMissingStockBalance
 		}
-		if _, err := bal.ApplyDelta(delta, allowNegative, now); err != nil {
-			return err
+		if delta == 0 {
+			continue
 		}
+		resultingStock := bal.CurrentStock + delta
+		if !allowNegative && resultingStock < 0 && resultingStock < bal.CurrentStock {
+			return ErrInsufficientStock
+		}
+		plan = append(plan, plannedUpdate{
+			balance:        bal,
+			resultingStock: resultingStock,
+		})
 	}
+
+	// Fase 2: Aplicación atómica de cambios
+	for _, p := range plan {
+		p.balance.CurrentStock = p.resultingStock
+		p.balance.UpdatedAt = now
+	}
+
 	return nil
 }

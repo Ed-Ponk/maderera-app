@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"bytes"
+	"errors"
 	"math/rand"
 	"testing"
 	"time"
@@ -32,8 +33,8 @@ func TestMovementDocument_Validation(t *testing.T) {
 			DocumentType: domain.MovementTypeIngreso,
 			UserID:       userID,
 		}
-		if err := doc.Validate(nil); err != domain.ErrEmptyWarehouseID {
-			t.Errorf("esperaba ErrEmptyWarehouseID, obtuvo: %v", err)
+		if !errors.Is(doc.Validate(nil), domain.ErrEmptyWarehouseID) {
+			t.Errorf("esperaba ErrEmptyWarehouseID, obtuvo: %v", doc.Validate(nil))
 		}
 	})
 
@@ -43,8 +44,70 @@ func TestMovementDocument_Validation(t *testing.T) {
 			DocumentType: domain.MovementType("inventado"),
 			UserID:       userID,
 		}
-		if err := doc.Validate(nil); err != domain.ErrInvalidMovementType {
-			t.Errorf("esperaba ErrInvalidMovementType, obtuvo: %v", err)
+		if !errors.Is(doc.Validate(nil), domain.ErrInvalidMovementType) {
+			t.Errorf("esperaba ErrInvalidMovementType, obtuvo: %v", doc.Validate(nil))
+		}
+	})
+
+	t.Run("valida invocacion a MovementReason.Validate", func(t *testing.T) {
+		doc := domain.MovementDocument{
+			WarehouseID:  warehouseID,
+			DocumentType: domain.MovementTypeIngreso,
+			UserID:       userID,
+		}
+
+		// Motivo con ID nil
+		rInvalidID := &domain.MovementReason{
+			ID:        uuid.Nil,
+			Code:      "compra",
+			Name:      "Compra",
+			AppliesTo: domain.MovementTypeIngreso,
+			IsActive:  true,
+		}
+		if !errors.Is(doc.Validate(rInvalidID), domain.ErrEmptyReasonID) {
+			t.Errorf("esperaba ErrEmptyReasonID, obtuvo: %v", doc.Validate(rInvalidID))
+		}
+
+		// Motivo con Código vacío
+		rInvalidCode := &domain.MovementReason{
+			ID:        uuid.New(),
+			Code:      "",
+			Name:      "Compra",
+			AppliesTo: domain.MovementTypeIngreso,
+			IsActive:  true,
+		}
+		if !errors.Is(doc.Validate(rInvalidCode), domain.ErrEmptyReasonCode) {
+			t.Errorf("esperaba ErrEmptyReasonCode, obtuvo: %v", doc.Validate(rInvalidCode))
+		}
+
+		// Motivo con Nombre vacío
+		rInvalidName := &domain.MovementReason{
+			ID:        uuid.New(),
+			Code:      "compra",
+			Name:      "",
+			AppliesTo: domain.MovementTypeIngreso,
+			IsActive:  true,
+		}
+		if !errors.Is(doc.Validate(rInvalidName), domain.ErrEmptyReasonName) {
+			t.Errorf("esperaba ErrEmptyReasonName, obtuvo: %v", doc.Validate(rInvalidName))
+		}
+	})
+
+	t.Run("valida is_active del motivo", func(t *testing.T) {
+		rInactive := &domain.MovementReason{
+			ID:        uuid.New(),
+			Code:      "antiguo_motivo",
+			Name:      "Motivo Desactivado",
+			AppliesTo: domain.MovementTypeIngreso,
+			IsActive:  false, // Inactivo
+		}
+		doc := domain.MovementDocument{
+			WarehouseID:  warehouseID,
+			DocumentType: domain.MovementTypeIngreso,
+			UserID:       userID,
+		}
+		if !errors.Is(doc.Validate(rInactive), domain.ErrInactiveReason) {
+			t.Errorf("esperaba ErrInactiveReason al usar motivo inactivo, obtuvo: %v", doc.Validate(rInactive))
 		}
 	})
 
@@ -52,7 +115,9 @@ func TestMovementDocument_Validation(t *testing.T) {
 		reasonIngreso := &domain.MovementReason{
 			ID:        uuid.New(),
 			Code:      "compra_local",
+			Name:      "Compra Local",
 			AppliesTo: domain.MovementTypeIngreso,
+			IsActive:  true,
 		}
 
 		// Documento de salida con motivo de ingreso -> debe rechazarse con ErrReasonNotApplicable
@@ -61,8 +126,8 @@ func TestMovementDocument_Validation(t *testing.T) {
 			DocumentType: domain.MovementTypeSalida,
 			UserID:       userID,
 		}
-		if err := docSalida.Validate(reasonIngreso); err != domain.ErrReasonNotApplicable {
-			t.Errorf("esperaba ErrReasonNotApplicable al asociar motivo de ingreso a salida, obtuvo: %v", err)
+		if !errors.Is(docSalida.Validate(reasonIngreso), domain.ErrReasonNotApplicable) {
+			t.Errorf("esperaba ErrReasonNotApplicable al asociar motivo de ingreso a salida, obtuvo: %v", docSalida.Validate(reasonIngreso))
 		}
 
 		// Documento de ingreso con motivo de ingreso -> debe permitirse
@@ -80,8 +145,10 @@ func TestMovementDocument_Validation(t *testing.T) {
 		reason := &domain.MovementReason{
 			ID:                  uuid.New(),
 			Code:                "consumo_interno",
+			Name:                "Consumo Interno",
 			RequiresObservation: true,
 			AppliesTo:           domain.MovementTypeSalida,
+			IsActive:            true,
 		}
 		doc := domain.MovementDocument{
 			WarehouseID:  warehouseID,
@@ -89,8 +156,8 @@ func TestMovementDocument_Validation(t *testing.T) {
 			UserID:       userID,
 			Observations: "   ", // vacio
 		}
-		if err := doc.Validate(reason); err != domain.ErrObservationRequired {
-			t.Errorf("esperaba ErrObservationRequired, obtuvo: %v", err)
+		if !errors.Is(doc.Validate(reason), domain.ErrObservationRequired) {
+			t.Errorf("esperaba ErrObservationRequired, obtuvo: %v", doc.Validate(reason))
 		}
 
 		doc.Observations = "Uso para reparar oficina"
@@ -99,24 +166,45 @@ func TestMovementDocument_Validation(t *testing.T) {
 		}
 	})
 
-	t.Run("exige referencia de venta en mostrador", func(t *testing.T) {
-		reason := &domain.MovementReason{
-			ID:        uuid.New(),
-			Code:      "venta_mostrador",
-			AppliesTo: domain.MovementTypeSalida,
+	t.Run("exige referencia segun requires_reference configurable", func(t *testing.T) {
+		reasonWithRef := &domain.MovementReason{
+			ID:                uuid.New(),
+			Code:              "venta_mostrador",
+			Name:              "Venta Mostrador",
+			RequiresReference: true,
+			AppliesTo:         domain.MovementTypeSalida,
+			IsActive:          true,
 		}
 		doc := domain.MovementDocument{
 			WarehouseID:  warehouseID,
 			DocumentType: domain.MovementTypeSalida,
 			UserID:       userID,
 		}
-		if err := doc.Validate(reason); err != domain.ErrReferenceRequired {
-			t.Errorf("esperaba ErrReferenceRequired, obtuvo: %v", err)
+		if !errors.Is(doc.Validate(reasonWithRef), domain.ErrReferenceRequired) {
+			t.Errorf("esperaba ErrReferenceRequired, obtuvo: %v", doc.Validate(reasonWithRef))
 		}
 
 		doc.ReferenceText = "Boleta B001-492"
-		if err := doc.Validate(reason); err != nil {
+		if err := doc.Validate(reasonWithRef); err != nil {
 			t.Errorf("debio ser valido con referencia: %v", err)
+		}
+
+		// Motivo sin requires_reference -> no debe exigir referencia
+		reasonNoRef := &domain.MovementReason{
+			ID:                uuid.New(),
+			Code:              "ajuste_merma",
+			Name:              "Merma",
+			RequiresReference: false,
+			AppliesTo:         domain.MovementTypeSalida,
+			IsActive:          true,
+		}
+		docSinRef := domain.MovementDocument{
+			WarehouseID:  warehouseID,
+			DocumentType: domain.MovementTypeSalida,
+			UserID:       userID,
+		}
+		if err := docSinRef.Validate(reasonNoRef); err != nil {
+			t.Errorf("no debio exigir referencia si requires_reference es false: %v", err)
 		}
 	})
 
@@ -126,8 +214,8 @@ func TestMovementDocument_Validation(t *testing.T) {
 			DocumentType: domain.MovementTypeReversion,
 			UserID:       userID,
 		}
-		if err := doc.Validate(nil); err != domain.ErrMissingReversalTarget {
-			t.Errorf("esperaba ErrMissingReversalTarget, obtuvo: %v", err)
+		if !errors.Is(doc.Validate(nil), domain.ErrMissingReversalTarget) {
+			t.Errorf("esperaba ErrMissingReversalTarget, obtuvo: %v", doc.Validate(nil))
 		}
 
 		origID := uuid.New()
@@ -152,14 +240,19 @@ func TestMovementLine_Validation(t *testing.T) {
 		DocumentType: domain.MovementTypeSalida,
 	}
 
+	docReversion := &domain.MovementDocument{
+		WarehouseID:  docWarehouseID,
+		DocumentType: domain.MovementTypeReversion,
+	}
+
 	t.Run("rechaza delta cero", func(t *testing.T) {
 		line := domain.MovementLine{
 			VariantID:     variantID,
 			WarehouseID:   docWarehouseID,
 			QuantityDelta: 0,
 		}
-		if err := line.Validate(docIngreso); err != domain.ErrZeroQuantityDelta {
-			t.Errorf("esperaba ErrZeroQuantityDelta, obtuvo: %v", err)
+		if !errors.Is(line.Validate(docIngreso), domain.ErrZeroQuantityDelta) {
+			t.Errorf("esperaba ErrZeroQuantityDelta, obtuvo: %v", line.Validate(docIngreso))
 		}
 	})
 
@@ -169,8 +262,8 @@ func TestMovementLine_Validation(t *testing.T) {
 			WarehouseID:   uuid.New(), // Sede distinta a docIngreso
 			QuantityDelta: 10,
 		}
-		if err := line.Validate(docIngreso); err != domain.ErrWarehouseMismatch {
-			t.Errorf("esperaba ErrWarehouseMismatch, obtuvo: %v", err)
+		if !errors.Is(line.Validate(docIngreso), domain.ErrWarehouseMismatch) {
+			t.Errorf("esperaba ErrWarehouseMismatch, obtuvo: %v", line.Validate(docIngreso))
 		}
 	})
 
@@ -195,8 +288,8 @@ func TestMovementLine_Validation(t *testing.T) {
 			WarehouseID:   docWarehouseID,
 			QuantityDelta: -5,
 		}
-		if err := lineNegativa.Validate(docIngreso); err == nil {
-			t.Error("ingreso debio rechazar delta negativo")
+		if !errors.Is(lineNegativa.Validate(docIngreso), domain.ErrPositiveDeltaRequired) {
+			t.Errorf("ingreso debio rechazar delta negativo con ErrPositiveDeltaRequired, obtuvo: %v", lineNegativa.Validate(docIngreso))
 		}
 
 		linePositiva := domain.MovementLine{
@@ -204,8 +297,124 @@ func TestMovementLine_Validation(t *testing.T) {
 			WarehouseID:   docWarehouseID,
 			QuantityDelta: 5,
 		}
-		if err := linePositiva.Validate(docSalida); err == nil {
-			t.Error("salida debio rechazar delta positivo")
+		if !errors.Is(linePositiva.Validate(docSalida), domain.ErrNegativeDeltaRequired) {
+			t.Errorf("salida debio rechazar delta positivo con ErrNegativeDeltaRequired, obtuvo: %v", linePositiva.Validate(docSalida))
+		}
+	})
+
+	t.Run("reversion exige ReversesLineID y no-reversion lo prohibe", func(t *testing.T) {
+		targetID := uuid.New()
+
+		// 1. Reversión sin ReversesLineID -> error
+		lineRevSinTarget := domain.MovementLine{
+			VariantID:      variantID,
+			WarehouseID:    docWarehouseID,
+			QuantityDelta:  10,
+			ReversesLineID: nil,
+		}
+		if !errors.Is(lineRevSinTarget.Validate(docReversion), domain.ErrReversionLineRequiresTarget) {
+			t.Errorf("reversion sin ReversesLineID debio fallar con ErrReversionLineRequiresTarget, obtuvo: %v", lineRevSinTarget.Validate(docReversion))
+		}
+
+		// 2. Reversión con ReversesLineID -> éxito
+		lineRevConTarget := domain.MovementLine{
+			VariantID:      variantID,
+			WarehouseID:    docWarehouseID,
+			QuantityDelta:  10,
+			ReversesLineID: &targetID,
+		}
+		if err := lineRevConTarget.Validate(docReversion); err != nil {
+			t.Errorf("reversion con ReversesLineID debio ser valida: %v", err)
+		}
+
+		// 3. Documento normal (Ingreso) con ReversesLineID -> error
+		lineNormalConTarget := domain.MovementLine{
+			VariantID:      variantID,
+			WarehouseID:    docWarehouseID,
+			QuantityDelta:  10,
+			ReversesLineID: &targetID,
+		}
+		if !errors.Is(lineNormalConTarget.Validate(docIngreso), domain.ErrNonReversionLineCannotHaveTarget) {
+			t.Errorf("ingreso con ReversesLineID debio fallar con ErrNonReversionLineCannotHaveTarget, obtuvo: %v", lineNormalConTarget.Validate(docIngreso))
+		}
+	})
+
+	t.Run("regla de salida sin stock: exige observacion y aplica solo a salidas", func(t *testing.T) {
+		// 1. IsUnstockedExit en documento de ingreso -> prohibido
+		lineUnstockedEnIngreso := domain.MovementLine{
+			VariantID:       variantID,
+			WarehouseID:     docWarehouseID,
+			QuantityDelta:   10,
+			IsUnstockedExit: true,
+		}
+		if !errors.Is(lineUnstockedEnIngreso.Validate(docIngreso), domain.ErrUnstockedExitMustBeSalida) {
+			t.Errorf("unstocked exit en ingreso debio fallar con ErrUnstockedExitMustBeSalida, obtuvo: %v", lineUnstockedEnIngreso.Validate(docIngreso))
+		}
+
+		// 2. IsUnstockedExit en salida sin observacion -> prohibido
+		docSalidaSinObs := &domain.MovementDocument{
+			WarehouseID:  docWarehouseID,
+			DocumentType: domain.MovementTypeSalida,
+			Observations: "",
+		}
+		lineUnstocked := domain.MovementLine{
+			VariantID:       variantID,
+			WarehouseID:     docWarehouseID,
+			QuantityDelta:   -5,
+			IsUnstockedExit: true,
+		}
+		if !errors.Is(lineUnstocked.Validate(docSalidaSinObs), domain.ErrUnstockedExitRequiresObservation) {
+			t.Errorf("unstocked exit sin observaciones debio fallar con ErrUnstockedExitRequiresObservation, obtuvo: %v", lineUnstocked.Validate(docSalidaSinObs))
+		}
+
+		// 3. IsUnstockedExit en salida con observacion explicita -> valido
+		docSalidaConObs := &domain.MovementDocument{
+			WarehouseID:  docWarehouseID,
+			DocumentType: domain.MovementTypeSalida,
+			Observations: "Venta autorizada sin stock fisico inmediato por administracion",
+		}
+		if err := lineUnstocked.Validate(docSalidaConObs); err != nil {
+			t.Errorf("unstocked exit con observacion debio ser valido: %v", err)
+		}
+	})
+
+	t.Run("MarkIfUnstocked marca correctamente o rechaza segun allowNegative", func(t *testing.T) {
+		line := domain.MovementLine{
+			VariantID:     variantID,
+			WarehouseID:   docWarehouseID,
+			QuantityDelta: -10,
+		}
+
+		// Caso A: stock inicial 4, salida 10 -> déficit de -6; allowNegative = false -> ErrInsufficientStock
+		err := line.MarkIfUnstocked(4, false)
+		if !errors.Is(err, domain.ErrInsufficientStock) {
+			t.Errorf("esperaba ErrInsufficientStock con allowNegative false, obtuvo: %v", err)
+		}
+		if line.IsUnstockedExit {
+			t.Error("IsUnstockedExit no debio marcarse si la operacion fue rechazada")
+		}
+
+		// Caso B: stock inicial 4, salida 10 -> déficit de -6; allowNegative = true -> marca IsUnstockedExit = true
+		err = line.MarkIfUnstocked(4, true)
+		if err != nil {
+			t.Fatalf("MarkIfUnstocked debio permitir salida sin stock con allowNegative true: %v", err)
+		}
+		if !line.IsUnstockedExit {
+			t.Error("IsUnstockedExit debio marcarse como true")
+		}
+
+		// Caso C: stock inicial 15, salida 10 -> saldo restante 5 (positivo); IsUnstockedExit no se marca
+		lineNormal := domain.MovementLine{
+			VariantID:     variantID,
+			WarehouseID:   docWarehouseID,
+			QuantityDelta: -10,
+		}
+		err = lineNormal.MarkIfUnstocked(15, false)
+		if err != nil {
+			t.Fatalf("salida con saldo suficiente no debe fallar: %v", err)
+		}
+		if lineNormal.IsUnstockedExit {
+			t.Error("salida con saldo suficiente no debe marcarse como IsUnstockedExit")
 		}
 	})
 }
@@ -238,8 +447,8 @@ func TestMovementLine_ReversionValidation(t *testing.T) {
 			WarehouseID:   warehouseID,
 			QuantityDelta: -30,
 		}
-		if err := revLine.ValidateReversion(origLine); err != domain.ErrMismatchedReversionVariant {
-			t.Errorf("esperaba ErrMismatchedReversionVariant, obtuvo: %v", err)
+		if !errors.Is(revLine.ValidateReversion(origLine), domain.ErrMismatchedReversionVariant) {
+			t.Errorf("esperaba ErrMismatchedReversionVariant, obtuvo: %v", revLine.ValidateReversion(origLine))
 		}
 	})
 
@@ -249,8 +458,8 @@ func TestMovementLine_ReversionValidation(t *testing.T) {
 			WarehouseID:   uuid.New(),
 			QuantityDelta: -30,
 		}
-		if err := revLine.ValidateReversion(origLine); err != domain.ErrMismatchedReversionWarehouse {
-			t.Errorf("esperaba ErrMismatchedReversionWarehouse, obtuvo: %v", err)
+		if !errors.Is(revLine.ValidateReversion(origLine), domain.ErrMismatchedReversionWarehouse) {
+			t.Errorf("esperaba ErrMismatchedReversionWarehouse, obtuvo: %v", revLine.ValidateReversion(origLine))
 		}
 	})
 
@@ -260,8 +469,19 @@ func TestMovementLine_ReversionValidation(t *testing.T) {
 			WarehouseID:   warehouseID,
 			QuantityDelta: -15, // Parcial
 		}
-		if err := revLine.ValidateReversion(origLine); err != domain.ErrInvalidReversionDelta {
-			t.Errorf("esperaba ErrInvalidReversionDelta, obtuvo: %v", err)
+		if !errors.Is(revLine.ValidateReversion(origLine), domain.ErrInvalidReversionDelta) {
+			t.Errorf("esperaba ErrInvalidReversionDelta, obtuvo: %v", revLine.ValidateReversion(origLine))
+		}
+	})
+
+	t.Run("rechaza linea original nula", func(t *testing.T) {
+		revLine := domain.MovementLine{
+			VariantID:     variantID,
+			WarehouseID:   warehouseID,
+			QuantityDelta: -30,
+		}
+		if !errors.Is(revLine.ValidateReversion(nil), domain.ErrNilOriginalLine) {
+			t.Errorf("esperaba ErrNilOriginalLine, obtuvo: %v", revLine.ValidateReversion(nil))
 		}
 	})
 }
@@ -275,9 +495,9 @@ func TestConsolidateLines_AndCanonicalLockOrder(t *testing.T) {
 	lines := []domain.MovementLine{
 		{VariantID: vB, WarehouseID: wTalara, QuantityDelta: 5},
 		{VariantID: vA, WarehouseID: wPaita, QuantityDelta: 10},
-		{VariantID: vB, WarehouseID: wTalara, QuantityDelta: 15}, // Misma variante y sede: debe sumar 20
+		{VariantID: vB, WarehouseID: wTalara, QuantityDelta: 15},
 		{VariantID: vA, WarehouseID: wTalara, QuantityDelta: 7},
-		{VariantID: vA, WarehouseID: wPaita, QuantityDelta: -2}, // Misma variante y sede: 10 - 2 = 8
+		{VariantID: vA, WarehouseID: wPaita, QuantityDelta: -2},
 	}
 
 	consolidated, keys, err := domain.ConsolidateLines(lines)
@@ -285,7 +505,6 @@ func TestConsolidateLines_AndCanonicalLockOrder(t *testing.T) {
 		t.Fatalf("error consolidando lineas: %v", err)
 	}
 
-	// 1. Verificación de consolidación matemática
 	if len(consolidated) != 3 {
 		t.Fatalf("esperaba 3 claves unicas consolidadas, obtuvo: %d", len(consolidated))
 	}
@@ -305,7 +524,6 @@ func TestConsolidateLines_AndCanonicalLockOrder(t *testing.T) {
 		t.Errorf("esperaba delta consolidado 20 para (vB, wTalara), obtuvo: %d", consolidated[keyBTalara])
 	}
 
-	// 2. Verificación de orden canónico estricto (variant_id ASC, luego warehouse_id ASC)
 	for i := 0; i < len(keys)-1; i++ {
 		curr := keys[i]
 		next := keys[i+1]
@@ -327,15 +545,52 @@ func TestConsolidateLines_ZeroNetDeltaRejected(t *testing.T) {
 	variantID := uuid.New()
 	warehouseID := uuid.New()
 
-	// Líneas que se anulan entre sí (+10 y -10) en la misma variante y sede
 	lines := []domain.MovementLine{
 		{VariantID: variantID, WarehouseID: warehouseID, QuantityDelta: 10},
 		{VariantID: variantID, WarehouseID: warehouseID, QuantityDelta: -10},
 	}
 
 	_, _, err := domain.ConsolidateLines(lines)
-	if err != domain.ErrZeroConsolidatedDelta {
+	if !errors.Is(err, domain.ErrZeroConsolidatedDelta) {
 		t.Fatalf("esperaba ErrZeroConsolidatedDelta cuando la suma neta es cero, obtuvo: %v", err)
+	}
+}
+
+func TestVerifyAndApplyConsolidatedStock_NoPartialMutation(t *testing.T) {
+	vA := uuid.New()
+	vB := uuid.New()
+	wPaita := uuid.New()
+	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
+
+	keyA := domain.StockKey{VariantID: vA, WarehouseID: wPaita}
+	keyB := domain.StockKey{VariantID: vB, WarehouseID: wPaita}
+
+	// Balance A: saldo inicial 50 (suficiente para -10)
+	balA, _ := domain.NewStockBalance(vA, wPaita, 50, now)
+	// Balance B: saldo inicial 5 (insuficiente para -20)
+	balB, _ := domain.NewStockBalance(vB, wPaita, 5, now)
+
+	balances := map[domain.StockKey]*domain.StockBalance{
+		keyA: balA,
+		keyB: balB,
+	}
+
+	consolidated := map[domain.StockKey]int{
+		keyA: -10, // Válido aisladamente
+		keyB: -20, // Inválido aisladamente
+	}
+
+	err := domain.VerifyAndApplyConsolidatedStock(balances, consolidated, false, now)
+	if !errors.Is(err, domain.ErrInsufficientStock) {
+		t.Fatalf("esperaba ErrInsufficientStock, obtuvo: %v", err)
+	}
+
+	// Invariante estricto: balA NO DEBE haber mutado a 40; debe seguir exactamente en 50
+	if balA.CurrentStock != 50 {
+		t.Fatalf("MUTACION PARCIAL DETECTADA: balA cambio a %d tras error en balB, debio permanecer en 50", balA.CurrentStock)
+	}
+	if balB.CurrentStock != 5 {
+		t.Fatalf("balB no debio mutar ante error, obtenido: %d", balB.CurrentStock)
 	}
 }
 
@@ -346,15 +601,10 @@ func TestVerifyAndApplyConsolidatedStock_OverTotalNotPerLine(t *testing.T) {
 	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
 
 	t.Run("evaluacion sobre el total consolidado permite movimiento que fallaria por linea aislada", func(t *testing.T) {
-		// Saldo inicial = 8
 		balance, _ := domain.NewStockBalance(variantID, warehouseID, 8, now)
 		balances := map[domain.StockKey]*domain.StockBalance{key: balance}
 
-		// Si se evaluara línea por línea en orden:
-		// Línea 1: delta = -12 -> 8 - 12 = -4 (fallaría con ErrInsufficientStock)
-		// Línea 2: delta = +7
-		// Sin embargo, consolidado total = -12 + 7 = -5
-		// Sobre saldo 8: 8 + (-5) = 3 (éxito!)
+		// Total consolidado neto: -5 sobre saldo 8 -> deja 3
 		consolidated := map[domain.StockKey]int{key: -5}
 
 		err := domain.VerifyAndApplyConsolidatedStock(balances, consolidated, false, now)
@@ -367,15 +617,13 @@ func TestVerifyAndApplyConsolidatedStock_OverTotalNotPerLine(t *testing.T) {
 	})
 
 	t.Run("rechaza cuando el saldo inicial no cubre el delta neto consolidado", func(t *testing.T) {
-		// Saldo inicial = 4
 		balance, _ := domain.NewStockBalance(variantID, warehouseID, 4, now)
 		balances := map[domain.StockKey]*domain.StockBalance{key: balance}
 
-		// Consolidado total = -5 (requiere 5 pero solo hay 4)
 		consolidated := map[domain.StockKey]int{key: -5}
 
 		err := domain.VerifyAndApplyConsolidatedStock(balances, consolidated, false, now)
-		if err != domain.ErrInsufficientStock {
+		if !errors.Is(err, domain.ErrInsufficientStock) {
 			t.Fatalf("esperaba ErrInsufficientStock cuando el neto excede el saldo, obtuvo: %v", err)
 		}
 		if balance.CurrentStock != 4 {
@@ -385,14 +633,26 @@ func TestVerifyAndApplyConsolidatedStock_OverTotalNotPerLine(t *testing.T) {
 }
 
 func TestConsolidateLines_PropertyBased(t *testing.T) {
-	// Definir particiones fijas conocidas
-	variants := []uuid.UUID{uuid.New(), uuid.New(), uuid.New()}
-	warehouses := []uuid.UUID{uuid.New(), uuid.New()}
+	// Se fija una semilla determinista conocida y reproducible para depuración
+	const fixedSeed = int64(1731772800)
+	const propertyIterations = 100
 
-	r := rand.New(rand.NewSource(42))
+	t.Logf("Iniciando prueba de propiedades determinista: semilla fija=%d, iteraciones=%d", fixedSeed, propertyIterations)
+
+	variants := []uuid.UUID{
+		uuid.MustParse("11111111-1111-1111-1111-111111111111"),
+		uuid.MustParse("22222222-2222-2222-2222-222222222222"),
+		uuid.MustParse("33333333-3333-3333-3333-333333333333"),
+	}
+	warehouses := []uuid.UUID{
+		uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
+		uuid.MustParse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"),
+	}
+
+	r := rand.New(rand.NewSource(fixedSeed))
 
 	t.Run("propiedad 1: conservacion algebraica de suma por clave", func(t *testing.T) {
-		for iteration := 0; iteration < 50; iteration++ {
+		for iteration := 0; iteration < propertyIterations; iteration++ {
 			numLines := r.Intn(30) + 10
 			lines := make([]domain.MovementLine, 0, numLines)
 			expectedSums := make(map[domain.StockKey]int)
@@ -400,7 +660,7 @@ func TestConsolidateLines_PropertyBased(t *testing.T) {
 			for i := 0; i < numLines; i++ {
 				v := variants[r.Intn(len(variants))]
 				w := warehouses[r.Intn(len(warehouses))]
-				delta := r.Intn(100) + 1 // deltas positivos para evitar cero neto aleatorio en esta prueba
+				delta := r.Intn(100) + 1 // deltas positivos para evitar suma cero aleatoria en esta propiedad
 
 				lines = append(lines, domain.MovementLine{
 					VariantID:     v,
@@ -412,25 +672,25 @@ func TestConsolidateLines_PropertyBased(t *testing.T) {
 
 			consolidated, _, err := domain.ConsolidateLines(lines)
 			if err != nil {
-				t.Fatalf("iteracion %d: error inesperado: %v", iteration, err)
+				t.Fatalf("iteracion %d (semilla %d): error inesperado: %v", iteration, fixedSeed, err)
 			}
 
 			if len(consolidated) != len(expectedSums) {
-				t.Fatalf("iteracion %d: cantidad de claves no coincide (%d vs %d)", iteration, len(consolidated), len(expectedSums))
+				t.Fatalf("iteracion %d (semilla %d): cantidad de claves no coincide (%d vs %d)",
+					iteration, fixedSeed, len(consolidated), len(expectedSums))
 			}
 
 			for key, expectedSum := range expectedSums {
 				actualSum := consolidated[key]
 				if actualSum != expectedSum {
-					t.Fatalf("iteracion %d: suma no conservada para clave %v: esperado %d, obtenido %d",
-						iteration, key, expectedSum, actualSum)
+					t.Fatalf("iteracion %d (semilla %d): suma no conservada para clave %v: esperado %d, obtenido %d",
+						iteration, fixedSeed, key, expectedSum, actualSum)
 				}
 			}
 		}
 	})
 
 	t.Run("propiedad 2: orden canonico determinista e independiente del orden de entrada", func(t *testing.T) {
-		// Crear lote de líneas con múltiples variantes y sedes
 		baseLines := []domain.MovementLine{
 			{VariantID: variants[2], WarehouseID: warehouses[1], QuantityDelta: 10},
 			{VariantID: variants[0], WarehouseID: warehouses[0], QuantityDelta: 15},
@@ -442,11 +702,10 @@ func TestConsolidateLines_PropertyBased(t *testing.T) {
 
 		_, refKeys, err := domain.ConsolidateLines(baseLines)
 		if err != nil {
-			t.Fatalf("error consolidando base: %v", err)
+			t.Fatalf("error consolidando base con semilla %d: %v", fixedSeed, err)
 		}
 
-		// Probar 100 permutaciones aleatorias
-		for p := 0; p < 100; p++ {
+		for p := 0; p < propertyIterations; p++ {
 			shuffled := make([]domain.MovementLine, len(baseLines))
 			copy(shuffled, baseLines)
 			r.Shuffle(len(shuffled), func(i, j int) {
@@ -455,32 +714,31 @@ func TestConsolidateLines_PropertyBased(t *testing.T) {
 
 			_, permKeys, err := domain.ConsolidateLines(shuffled)
 			if err != nil {
-				t.Fatalf("permutacion %d: error inesperado: %v", p, err)
+				t.Fatalf("permutacion %d (semilla %d): error inesperado: %v", p, fixedSeed, err)
 			}
 
 			if len(permKeys) != len(refKeys) {
-				t.Fatalf("permutacion %d: longitud de claves distinta", p)
+				t.Fatalf("permutacion %d (semilla %d): longitud de claves distinta", p, fixedSeed)
 			}
 
 			for i := range refKeys {
 				if permKeys[i] != refKeys[i] {
-					t.Fatalf("permutacion %d: orden discrepa en posicion %d: esperado %v, obtenido %v",
-						p, i, refKeys[i], permKeys[i])
+					t.Fatalf("permutacion %d (semilla %d): orden discrepa en posicion %d: esperado %v, obtenido %v",
+						p, fixedSeed, i, refKeys[i], permKeys[i])
 				}
 			}
 
-			// Validar invariante de orden canónico estricto
 			for i := 0; i < len(permKeys)-1; i++ {
 				curr := permKeys[i]
 				next := permKeys[i+1]
 				cmpV := bytes.Compare(curr.VariantID[:], next.VariantID[:])
 				if cmpV > 0 {
-					t.Fatalf("violacion de orden de variante en permutacion %d", p)
+					t.Fatalf("violacion de orden de variante en permutacion %d (semilla %d)", p, fixedSeed)
 				}
 				if cmpV == 0 {
 					cmpW := bytes.Compare(curr.WarehouseID[:], next.WarehouseID[:])
 					if cmpW >= 0 {
-						t.Fatalf("violacion de orden de sede en permutacion %d", p)
+						t.Fatalf("violacion de orden de sede en permutacion %d (semilla %d)", p, fixedSeed)
 					}
 				}
 			}

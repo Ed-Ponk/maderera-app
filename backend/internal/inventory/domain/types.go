@@ -39,34 +39,23 @@ type MovementReason struct {
 	Name                string
 	AppliesTo           MovementType
 	RequiresObservation bool
+	RequiresReference   bool
 	IsActive            bool
 	CreatedAt           time.Time
 }
 
 func (r MovementReason) Validate() error {
 	if r.ID == uuid.Nil {
-		return errorsNew("reason id cannot be empty")
+		return ErrEmptyReasonID
 	}
 	if r.Code == "" {
-		return errorsNew("reason code cannot be empty")
+		return ErrEmptyReasonCode
 	}
 	if r.Name == "" {
-		return errorsNew("reason name cannot be empty")
+		return ErrEmptyReasonName
 	}
 	if !r.AppliesTo.IsValid() {
 		return ErrInvalidMovementType
 	}
 	return nil
-}
-
-func errorsNew(msg string) error {
-	return &domainError{msg: msg}
-}
-
-type domainError struct {
-	msg string
-}
-
-func (e *domainError) Error() string {
-	return e.msg
 }
