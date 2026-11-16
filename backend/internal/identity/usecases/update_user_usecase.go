@@ -114,7 +114,6 @@ func (uc *UpdateUserUseCase) Execute(ctx context.Context, input UpdateUserInput)
 		if err := uc.userRepo.ReplaceUserWarehouses(ctx, user.ID, input.WarehouseIDs); err != nil {
 			return nil, fmt.Errorf("error reemplazando sedes: %w", err)
 		}
-		_, _ = uc.userRepo.IncrementTokenVersion(ctx, user.ID)
 		currWarehouses = input.WarehouseIDs
 	}
 

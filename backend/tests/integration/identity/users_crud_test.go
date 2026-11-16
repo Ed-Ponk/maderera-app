@@ -400,3 +400,210 @@ func TestWarehouse_Selector_MyWarehouses(t *testing.T) {
 	}
 	_ = paitaID
 }
+
+func TestUsers_Revocation_OnPasswordResetRoleOrWarehouseChange(t *testing.T) {
+	env := testhelper.SetupTestEnv(t)
+	if env == nil {
+		return
+	}
+
+	warehouses, _ := env.Identity.WarehouseRepo.ListActive(env.Ctx)
+	paitaID := warehouses[0].ID
+	var chiclayoID uuid.UUID
+	for _, w := range warehouses {
+		if w.Code == "CHICLAYO" {
+			chiclayoID = w.ID
+			break
+		}
+	}
+
+	// Token del dueño para ejecutar operaciones administrativas
+	duenoID := uuid.New()
+	dueno := &domain.User{
+		ID:                 duenoID,
+		Email:              "dueno.admin@madererasjt.pe",
+		FullName:           "Dueño Admin",
+		PasswordHash:       "hash",
+		RoleID:             "dueño",
+		IsActive:           true,
+		MustChangePassword: false,
+		TokenVersion:       1,
+	}
+	_ = env.Identity.UserRepo.Create(env.Ctx, dueno)
+	tokenDueno, _ := auth.GenerateAccessToken(duenoID, dueno.Email, "dueño", 1, env.Config.JWTSecret, 15*time.Minute)
+
+	// Crear usuario objeto de prueba
+	userID := uuid.New()
+	initialPass := "ClaveSegura2026!"
+	initialHash, _ := auth.HashPassword(initialPass)
+	targetUser := &domain.User{
+		ID:                 userID,
+		Email:              "target.empleado@madererasjt.pe",
+		FullName:           "Empleado Trazabilidad",
+		PasswordHash:       initialHash,
+		RoleID:             "ventas",
+		IsActive:           true,
+		MustChangePassword: false,
+		TokenVersion:       1,
+	}
+	_ = env.Identity.UserRepo.Create(env.Ctx, targetUser)
+	_ = env.Identity.UserRepo.AssignUserWarehouses(env.Ctx, userID, []uuid.UUID{paitaID})
+
+	// Helper para hacer login y obtener access_token + refresh_token cookie
+	loginUser := func(pwd string) (string, *http.Cookie) {
+		loginBody, _ := json.Marshal(map[string]string{
+			"email":    targetUser.Email,
+			"password": pwd,
+		})
+		reqLogin := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewReader(loginBody))
+		reqLogin.Header.Set("Content-Type", "application/json")
+		recLogin := httptest.NewRecorder()
+		env.Router.ServeHTTP(recLogin, reqLogin)
+
+		if recLogin.Code != http.StatusOK {
+			t.Fatalf("login falló con código %d: %s", recLogin.Code, recLogin.Body.String())
+		}
+
+		var loginRes struct {
+			AccessToken string `json:"access_token"`
+		}
+		_ = json.NewDecoder(recLogin.Body).Decode(&loginRes)
+
+		var refreshCookie *http.Cookie
+		for _, c := range recLogin.Result().Cookies() {
+			if c.Name == "refresh_token" {
+				refreshCookie = c
+				break
+			}
+		}
+		return loginRes.AccessToken, refreshCookie
+	}
+
+	// 1. Caso A: Restablecer clave incrementa token_version y revoca refresh tokens
+	tokenA, cookieA := loginUser(initialPass)
+	if cookieA == nil {
+		t.Fatalf("se esperaba cookie de refresh_token en login inicial")
+	}
+
+	// Restablecer clave como Dueño
+	reqReset := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/users/%s/reset-password", userID), nil)
+	reqReset.Header.Set("Authorization", "Bearer "+tokenDueno)
+	recReset := httptest.NewRecorder()
+	env.Router.ServeHTTP(recReset, reqReset)
+	if recReset.Code != http.StatusOK {
+		t.Fatalf("reset password falló con código %d: %s", recReset.Code, recReset.Body.String())
+	}
+	var resetRes struct {
+		TemporaryPassword string `json:"temporary_password"`
+	}
+	_ = json.NewDecoder(recReset.Body).Decode(&resetRes)
+
+	// El token previo tokenA debe ser RECHAZADO de inmediato (401 unauthenticated) por token_version desactualizado
+	reqCheckA := httptest.NewRequest(http.MethodGet, "/api/v1/warehouses/my-warehouses", nil)
+	reqCheckA.Header.Set("Authorization", "Bearer "+tokenA)
+	recCheckA := httptest.NewRecorder()
+	env.Router.ServeHTTP(recCheckA, reqCheckA)
+	if recCheckA.Code != http.StatusUnauthorized {
+		t.Errorf("esperaba 401 unauthenticated tras reset de clave, obtuvo %d", recCheckA.Code)
+	}
+
+	// El refresh_token previo cookieA debe fallar en refresh por estar revocado
+	reqRefreshA := httptest.NewRequest(http.MethodPost, "/api/v1/auth/refresh", nil)
+	reqRefreshA.Header.Set("Origin", "http://localhost:4200")
+	reqRefreshA.AddCookie(cookieA)
+	recRefreshA := httptest.NewRecorder()
+	env.Router.ServeHTTP(recRefreshA, reqRefreshA)
+	if recRefreshA.Code != http.StatusUnauthorized {
+		t.Errorf("esperaba 401 al intentar refrescar con token revocado por reset de clave, obtuvo %d", recRefreshA.Code)
+	}
+
+	// Completar cambio obligatorio de clave tras reset
+	loginTempToken, _ := loginUser(resetRes.TemporaryPassword)
+	newPass := "NuevaClaveRobust2026!"
+	changeBody, _ := json.Marshal(map[string]string{
+		"current_password": resetRes.TemporaryPassword,
+		"new_password":     newPass,
+	})
+	reqChange := httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewReader(changeBody))
+	reqChange.Header.Set("Authorization", "Bearer "+loginTempToken)
+	reqChange.Header.Set("Content-Type", "application/json")
+	recChange := httptest.NewRecorder()
+	env.Router.ServeHTTP(recChange, reqChange)
+	if recChange.Code != http.StatusOK {
+		t.Fatalf("cambio de clave tras reset falló con código %d: %s", recChange.Code, recChange.Body.String())
+	}
+
+	// 2. Caso B: Cambiar rol incrementa token_version y revoca refresh tokens
+	tokenB, cookieB := loginUser(newPass)
+	if cookieB == nil {
+		t.Fatalf("se esperaba cookie de refresh_token en login B")
+	}
+
+	patchRoleBody, _ := json.Marshal(map[string]interface{}{
+		"role_id": "administrativo",
+	})
+	reqPatchRole := httptest.NewRequest(http.MethodPatch, fmt.Sprintf("/api/v1/users/%s", userID), bytes.NewReader(patchRoleBody))
+	reqPatchRole.Header.Set("Authorization", "Bearer "+tokenDueno)
+	reqPatchRole.Header.Set("Content-Type", "application/json")
+	recPatchRole := httptest.NewRecorder()
+	env.Router.ServeHTTP(recPatchRole, reqPatchRole)
+	if recPatchRole.Code != http.StatusOK {
+		t.Fatalf("cambio de rol falló con código %d: %s", recPatchRole.Code, recPatchRole.Body.String())
+	}
+
+	// El token previo tokenB debe ser RECHAZADO de inmediato (401 unauthenticated)
+	reqCheckB := httptest.NewRequest(http.MethodGet, "/api/v1/warehouses/my-warehouses", nil)
+	reqCheckB.Header.Set("Authorization", "Bearer "+tokenB)
+	recCheckB := httptest.NewRecorder()
+	env.Router.ServeHTTP(recCheckB, reqCheckB)
+	if recCheckB.Code != http.StatusUnauthorized {
+		t.Errorf("esperaba 401 unauthenticated tras cambio de rol, obtuvo %d", recCheckB.Code)
+	}
+
+	// El refresh_token previo cookieB debe estar revocado
+	reqRefreshB := httptest.NewRequest(http.MethodPost, "/api/v1/auth/refresh", nil)
+	reqRefreshB.Header.Set("Origin", "http://localhost:4200")
+	reqRefreshB.AddCookie(cookieB)
+	recRefreshB := httptest.NewRecorder()
+	env.Router.ServeHTTP(recRefreshB, reqRefreshB)
+	if recRefreshB.Code != http.StatusUnauthorized {
+		t.Errorf("esperaba 401 al refrescar con token revocado por cambio de rol, obtuvo %d", recRefreshB.Code)
+	}
+
+	// 3. Caso C: Cambiar sedes asignadas incrementa token_version y revoca refresh tokens
+	tokenC, cookieC := loginUser(newPass)
+	if cookieC == nil {
+		t.Fatalf("se esperaba cookie de refresh_token en login C")
+	}
+
+	patchWhBody, _ := json.Marshal(map[string]interface{}{
+		"warehouse_ids": []string{chiclayoID.String()},
+	})
+	reqPatchWh := httptest.NewRequest(http.MethodPatch, fmt.Sprintf("/api/v1/users/%s", userID), bytes.NewReader(patchWhBody))
+	reqPatchWh.Header.Set("Authorization", "Bearer "+tokenDueno)
+	reqPatchWh.Header.Set("Content-Type", "application/json")
+	recPatchWh := httptest.NewRecorder()
+	env.Router.ServeHTTP(recPatchWh, reqPatchWh)
+	if recPatchWh.Code != http.StatusOK {
+		t.Fatalf("cambio de sedes falló con código %d: %s", recPatchWh.Code, recPatchWh.Body.String())
+	}
+
+	// El token previo tokenC debe ser RECHAZADO de inmediato (401 unauthenticated)
+	reqCheckC := httptest.NewRequest(http.MethodGet, "/api/v1/warehouses/my-warehouses", nil)
+	reqCheckC.Header.Set("Authorization", "Bearer "+tokenC)
+	recCheckC := httptest.NewRecorder()
+	env.Router.ServeHTTP(recCheckC, reqCheckC)
+	if recCheckC.Code != http.StatusUnauthorized {
+		t.Errorf("esperaba 401 unauthenticated tras cambio de sedes asignadas, obtuvo %d", recCheckC.Code)
+	}
+
+	// El refresh_token previo cookieC debe estar revocado
+	reqRefreshC := httptest.NewRequest(http.MethodPost, "/api/v1/auth/refresh", nil)
+	reqRefreshC.Header.Set("Origin", "http://localhost:4200")
+	reqRefreshC.AddCookie(cookieC)
+	recRefreshC := httptest.NewRecorder()
+	env.Router.ServeHTTP(recRefreshC, reqRefreshC)
+	if recRefreshC.Code != http.StatusUnauthorized {
+		t.Errorf("esperaba 401 al refrescar con token revocado por cambio de sedes, obtuvo %d", recRefreshC.Code)
+	}
+}

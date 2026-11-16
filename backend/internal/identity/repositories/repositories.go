@@ -232,6 +232,23 @@ func (r *pgxUserRepository) ReplaceUserWarehouses(ctx context.Context, userID uu
 		}
 	}
 
+	// Al cambiar sedes, incrementa token_version y revoca todas las sesiones activas
+	if _, err := tx.Exec(ctx, `
+		UPDATE users
+		SET token_version = token_version + 1, updated_at = now()
+		WHERE id = $1
+	`, userID); err != nil {
+		return fmt.Errorf("error incrementando token_version: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE refresh_tokens
+		SET is_revoked = true
+		WHERE user_id = $1 AND is_revoked = false
+	`, userID); err != nil {
+		return fmt.Errorf("error revocando refresh tokens: %w", err)
+	}
+
 	return tx.Commit(ctx)
 }
 
