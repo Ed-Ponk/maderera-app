@@ -62,7 +62,7 @@ func TestAuditLog_RolePermissions_AppCannotUpdateOrDelete(t *testing.T) {
 		t.Errorf("esperaba error 'permission denied', obtuvo: %v", err)
 	}
 
-	// 5. TRUNCATE en audit_log -> Debe fallar por falta de permisos (SQLSTATE 42501) (Adjustment 9)
+	// 5. TRUNCATE en audit_log -> Debe fallar por falta de permisos (SQLSTATE 42501)
 	truncateSQL := `TRUNCATE TABLE audit_log`
 	_, err = appDB.ExecContext(env.Ctx, truncateSQL)
 	if err == nil {
@@ -70,5 +70,54 @@ func TestAuditLog_RolePermissions_AppCannotUpdateOrDelete(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "permission denied") {
 		t.Errorf("esperaba error 'permission denied', obtuvo: %v", err)
+	}
+
+	// 6. ALTER TABLE en audit_log -> Debe fallar por no ser el owner (maderera_app no puede alterar la tabla de auditoria)
+	alterSQL := `ALTER TABLE audit_log ADD COLUMN col_maliciosa TEXT`
+	_, err = appDB.ExecContext(env.Ctx, alterSQL)
+	if err == nil {
+		t.Fatal("maderera_app NO debio poder alterar la estructura de audit_log!")
+	}
+	if !strings.Contains(err.Error(), "permission denied") && !strings.Contains(err.Error(), "must be owner") {
+		t.Errorf("esperaba error de permisos en ALTER TABLE, obtuvo: %v", err)
+	}
+
+	// 7. DROP TABLE en audit_log -> Debe fallar por no ser el owner
+	dropSQL := `DROP TABLE audit_log`
+	_, err = appDB.ExecContext(env.Ctx, dropSQL)
+	if err == nil {
+		t.Fatal("maderera_app NO debio poder eliminar audit_log!")
+	}
+	if !strings.Contains(err.Error(), "permission denied") && !strings.Contains(err.Error(), "must be owner") {
+		t.Errorf("esperaba error de permisos en DROP TABLE, obtuvo: %v", err)
+	}
+
+	// 8. Verificar que maderera_app NO tiene privilegios grantable ni de TRUNCATE/UPDATE/DELETE en el catálogo
+	var hasTruncate, hasUpdate, hasDelete bool
+	err = appDB.QueryRowContext(env.Ctx, `
+		SELECT 
+			has_table_privilege('maderera_app', 'audit_log', 'TRUNCATE'),
+			has_table_privilege('maderera_app', 'audit_log', 'UPDATE'),
+			has_table_privilege('maderera_app', 'audit_log', 'DELETE')
+	`).Scan(&hasTruncate, &hasUpdate, &hasDelete)
+	if err != nil {
+		t.Fatalf("error verificando privilegios de tabla en catalogo: %v", err)
+	}
+	if hasTruncate || hasUpdate || hasDelete {
+		t.Errorf("maderera_app posee privilegios prohibidos: truncate=%v, update=%v, delete=%v", hasTruncate, hasUpdate, hasDelete)
+	}
+
+	// 9. Verificar que ningun permiso otorgado a maderera_app es delegable (is_grantable = 'NO')
+	var grantableCount int
+	err = appDB.QueryRowContext(env.Ctx, `
+		SELECT count(*) 
+		FROM information_schema.role_table_grants 
+		WHERE grantee = 'maderera_app' AND table_name = 'audit_log' AND is_grantable = 'YES'
+	`).Scan(&grantableCount)
+	if err != nil {
+		t.Fatalf("error consultando information_schema: %v", err)
+	}
+	if grantableCount > 0 {
+		t.Errorf("maderera_app tiene permisos con grant option sobre audit_log: count=%d", grantableCount)
 	}
 }

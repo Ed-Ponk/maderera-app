@@ -16,8 +16,10 @@ import (
 type Module struct {
 	AuthHandler      *handlers.AuthHandler
 	WarehouseHandler *handlers.WarehouseHandler
-	BootstrapOwnerUC *usecases.BootstrapOwnerUseCase
-	RecoverOwnerUC   *usecases.RecoverOwnerUseCase
+	BootstrapOwnerUC  *usecases.BootstrapOwnerUseCase
+	RecoverOwnerUC    *usecases.RecoverOwnerUseCase
+	UpdateUserScopeUC *usecases.UpdateUserScopeUseCase
+	RevokeSessionsUC  *usecases.RevokeSessionsUseCase
 	UserRepo         repositories.UserRepository
 	WarehouseRepo    repositories.WarehouseRepository
 	RefreshTokenRepo repositories.RefreshTokenRepository
@@ -40,6 +42,7 @@ func New(pool *pgxpool.Pool, cfg *config.Config) *Module {
 	revokeSessionsUC := usecases.NewRevokeSessionsUseCase(userRepo, tokenRepo, auditRepo)
 	bootstrapOwnerUC := usecases.NewBootstrapOwnerUseCase(userRepo, warehouseRepo, auditRepo)
 	recoverOwnerUC := usecases.NewRecoverOwnerUseCase(userRepo, tokenRepo, auditRepo)
+	updateUserScopeUC := usecases.NewUpdateUserScopeUseCase(userRepo, auditRepo)
 
 	authHandler := handlers.NewAuthHandler(
 		loginUC,
@@ -57,8 +60,10 @@ func New(pool *pgxpool.Pool, cfg *config.Config) *Module {
 	return &Module{
 		AuthHandler:      authHandler,
 		WarehouseHandler: warehouseHandler,
-		BootstrapOwnerUC: bootstrapOwnerUC,
-		RecoverOwnerUC:   recoverOwnerUC,
+		BootstrapOwnerUC:  bootstrapOwnerUC,
+		RecoverOwnerUC:    recoverOwnerUC,
+		UpdateUserScopeUC: updateUserScopeUC,
+		RevokeSessionsUC:  revokeSessionsUC,
 		UserRepo:         userRepo,
 		WarehouseRepo:    warehouseRepo,
 		RefreshTokenRepo: tokenRepo,

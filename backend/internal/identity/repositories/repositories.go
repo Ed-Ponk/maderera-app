@@ -35,6 +35,8 @@ type UserRepository interface {
 	IncrementTokenVersion(ctx context.Context, id uuid.UUID) (int, error)
 	GetUserWarehouses(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error)
 	AssignUserWarehouses(ctx context.Context, userID uuid.UUID, warehouseIDs []uuid.UUID) error
+	UpdateRole(ctx context.Context, id uuid.UUID, newRole string) error
+	ReplaceUserWarehouses(ctx context.Context, userID uuid.UUID, warehouseIDs []uuid.UUID) error
 }
 
 type pgxUserRepository struct {
@@ -191,6 +193,35 @@ func (r *pgxUserRepository) AssignUserWarehouses(ctx context.Context, userID uui
 		`, userID, wid)
 		if err != nil {
 			return fmt.Errorf("error asignando sede %s: %w", wid, err)
+		}
+	}
+
+	return tx.Commit(ctx)
+}
+
+func (r *pgxUserRepository) UpdateRole(ctx context.Context, id uuid.UUID, newRole string) error {
+	query := `UPDATE users SET role_id = $2, updated_at = now() WHERE id = $1`
+	_, err := r.pool.Exec(ctx, query, id, newRole)
+	if err != nil {
+		return fmt.Errorf("error actualizando rol de usuario: %w", err)
+	}
+	return nil
+}
+
+func (r *pgxUserRepository) ReplaceUserWarehouses(ctx context.Context, userID uuid.UUID, warehouseIDs []uuid.UUID) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, "DELETE FROM user_warehouses WHERE user_id = $1", userID); err != nil {
+		return fmt.Errorf("error limpiando sedes previas del usuario: %w", err)
+	}
+
+	for _, wid := range warehouseIDs {
+		if _, err := tx.Exec(ctx, "INSERT INTO user_warehouses (user_id, warehouse_id) VALUES ($1, $2)", userID, wid); err != nil {
+			return fmt.Errorf("error insertando sede asignada %s: %w", wid, err)
 		}
 	}
 

@@ -185,3 +185,75 @@ func TestAuth_RefreshToken_ConcurrentRefreshes_SafeWithRowLock(t *testing.T) {
 		}
 	}
 }
+
+func TestAuth_RefreshToken_RetryWithinGracePeriod_ReturnsActiveToken(t *testing.T) {
+	env := testhelper.SetupTestEnv(t)
+	if env == nil {
+		return
+	}
+
+	userID := uuid.New()
+	hash, _ := auth.HashPassword("ClaveSegura2026!")
+	user := &domain.User{
+		ID:                 userID,
+		Email:              "retry.grace@madererasjt.pe",
+		FullName:           "Usuario Reintento",
+		PasswordHash:       hash,
+		RoleID:             "ventas",
+		IsActive:           true,
+		MustChangePassword: false,
+		TokenVersion:       1,
+	}
+	_ = env.Identity.UserRepo.Create(env.Ctx, user)
+
+	rawToken, tokenHash, _ := usecases.GenerateSecureToken(32)
+	familyID := uuid.New()
+	_ = env.Identity.RefreshTokenRepo.Create(env.Ctx, &domain.RefreshToken{
+		FamilyID:  familyID,
+		UserID:    userID,
+		TokenHash: tokenHash,
+		IsUsed:    false,
+		IsRevoked: false,
+		ExpiresAt: time.Now().UTC().Add(7 * 24 * time.Hour),
+	})
+
+	body, _ := json.Marshal(map[string]string{"refresh_token": rawToken})
+
+	// 1. Primer intento: rota el token
+	req1 := httptest.NewRequest(http.MethodPost, "/api/v1/auth/refresh", bytes.NewReader(body))
+	req1.Header.Set("Content-Type", "application/json")
+	req1.Header.Set("Origin", "http://localhost:4200")
+	rec1 := httptest.NewRecorder()
+	env.Router.ServeHTTP(rec1, req1)
+
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("primer refresh debio responder 200, obtuvo %d", rec1.Code)
+	}
+
+	var res1 struct {
+		AccessToken string `json:"access_token"`
+	}
+	_ = json.NewDecoder(rec1.Body).Decode(&res1)
+	if res1.AccessToken == "" {
+		t.Fatalf("se esperaba access token en primera rotacion")
+	}
+
+	// 2. Reintento inmediato (misma petición con rawToken dentro de la ventana de gracia de 10s)
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/auth/refresh", bytes.NewReader(body))
+	req2.Header.Set("Content-Type", "application/json")
+	req2.Header.Set("Origin", "http://localhost:4200")
+	rec2 := httptest.NewRecorder()
+	env.Router.ServeHTTP(rec2, req2)
+
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("reintento dentro de la ventana de gracia debio responder 200 OK, obtuvo %d: %s", rec2.Code, rec2.Body.String())
+	}
+
+	var res2 struct {
+		AccessToken string `json:"access_token"`
+	}
+	_ = json.NewDecoder(rec2.Body).Decode(&res2)
+	if res2.AccessToken == "" {
+		t.Fatalf("se esperaba access token valido en reintento dentro de ventana de gracia")
+	}
+}
