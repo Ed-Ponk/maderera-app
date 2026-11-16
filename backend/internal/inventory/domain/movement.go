@@ -129,20 +129,36 @@ func (l MovementLine) Validate(doc *MovementDocument) error {
 	return nil
 }
 
-// MarkIfUnstocked evalúa si la línea de salida provocará stock negativo.
-// Si la sede lo permite, marca IsUnstockedExit = true; si no, rechaza con ErrInsufficientStock.
-func (l *MovementLine) MarkIfUnstocked(currentStock int, allowNegative bool) error {
+// MarkIfUnstocked evalúa la línea de salida contra el saldo disponible actual (currentStock).
+// Retorna el saldo resultante. Si el saldo resultante es negativo y allowNegative es true,
+// marca l.IsUnstockedExit = true. Si allowNegative es false y el saldo resultante es negativo,
+// retorna ErrInsufficientStock sin mutar el saldo.
+func (l *MovementLine) MarkIfUnstocked(currentStock int, allowNegative bool) (int, error) {
 	if l.QuantityDelta >= 0 {
-		return nil
+		return currentStock + l.QuantityDelta, nil
 	}
 	resultingStock := currentStock + l.QuantityDelta
 	if resultingStock < 0 {
 		if !allowNegative {
-			return ErrInsufficientStock
+			return currentStock, ErrInsufficientStock
 		}
 		l.IsUnstockedExit = true
 	}
-	return nil
+	return resultingStock, nil
+}
+
+// MarkUnstockedLines evalúa en orden secuencial una lista de líneas de una misma variante contra su stock inicial.
+// Marca IsUnstockedExit = true únicamente en las líneas que operen cuando el stock acumulado desciende o ya se encuentra en negativo.
+func MarkUnstockedLines(lines []*MovementLine, initialStock int, allowNegative bool) (int, error) {
+	runningStock := initialStock
+	for _, l := range lines {
+		var err error
+		runningStock, err = l.MarkIfUnstocked(runningStock, allowNegative)
+		if err != nil {
+			return initialStock, err
+		}
+	}
+	return runningStock, nil
 }
 
 func (l MovementLine) ValidateReversion(origLine *MovementLine) error {

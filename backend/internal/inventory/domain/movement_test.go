@@ -386,18 +386,24 @@ func TestMovementLine_Validation(t *testing.T) {
 		}
 
 		// Caso A: stock inicial 4, salida 10 -> déficit de -6; allowNegative = false -> ErrInsufficientStock
-		err := line.MarkIfUnstocked(4, false)
+		newStock, err := line.MarkIfUnstocked(4, false)
 		if !errors.Is(err, domain.ErrInsufficientStock) {
 			t.Errorf("esperaba ErrInsufficientStock con allowNegative false, obtuvo: %v", err)
+		}
+		if newStock != 4 {
+			t.Errorf("saldo no debio mutar ante error, obtenido: %d", newStock)
 		}
 		if line.IsUnstockedExit {
 			t.Error("IsUnstockedExit no debio marcarse si la operacion fue rechazada")
 		}
 
 		// Caso B: stock inicial 4, salida 10 -> déficit de -6; allowNegative = true -> marca IsUnstockedExit = true
-		err = line.MarkIfUnstocked(4, true)
+		newStock, err = line.MarkIfUnstocked(4, true)
 		if err != nil {
 			t.Fatalf("MarkIfUnstocked debio permitir salida sin stock con allowNegative true: %v", err)
+		}
+		if newStock != -6 {
+			t.Errorf("esperaba saldo resultante -6, obtuvo: %d", newStock)
 		}
 		if !line.IsUnstockedExit {
 			t.Error("IsUnstockedExit debio marcarse como true")
@@ -409,12 +415,45 @@ func TestMovementLine_Validation(t *testing.T) {
 			WarehouseID:   docWarehouseID,
 			QuantityDelta: -10,
 		}
-		err = lineNormal.MarkIfUnstocked(15, false)
+		newStock, err = lineNormal.MarkIfUnstocked(15, false)
 		if err != nil {
 			t.Fatalf("salida con saldo suficiente no debe fallar: %v", err)
 		}
+		if newStock != 5 {
+			t.Errorf("esperaba saldo restante 5, obtuvo: %d", newStock)
+		}
 		if lineNormal.IsUnstockedExit {
 			t.Error("salida con saldo suficiente no debe marcarse como IsUnstockedExit")
+		}
+	})
+
+	t.Run("MarkUnstockedLines evalua multiples lineas de una misma variante", func(t *testing.T) {
+		// Stock inicial = 10
+		// Linea 1: salida de 6 -> saldo baja a 4 (cubierto -> IsUnstockedExit = false)
+		// Linea 2: salida de 8 -> saldo baja a -4 (cae en déficit -> IsUnstockedExit = true)
+		// Linea 3: salida de 5 -> saldo baja a -9 (continua en déficit -> IsUnstockedExit = true)
+		line1 := &domain.MovementLine{VariantID: variantID, WarehouseID: docWarehouseID, QuantityDelta: -6}
+		line2 := &domain.MovementLine{VariantID: variantID, WarehouseID: docWarehouseID, QuantityDelta: -8}
+		line3 := &domain.MovementLine{VariantID: variantID, WarehouseID: docWarehouseID, QuantityDelta: -5}
+
+		lines := []*domain.MovementLine{line1, line2, line3}
+
+		finalStock, err := domain.MarkUnstockedLines(lines, 10, true)
+		if err != nil {
+			t.Fatalf("error evaluando lineas sin stock: %v", err)
+		}
+		if finalStock != -9 {
+			t.Errorf("esperaba saldo final -9, obtuvo: %d", finalStock)
+		}
+
+		if line1.IsUnstockedExit {
+			t.Error("linea 1 fue cubierta por los 10 iniciales; NO debe marcarse IsUnstockedExit")
+		}
+		if !line2.IsUnstockedExit {
+			t.Error("linea 2 rompio a negativo (-4); DEBE marcarse IsUnstockedExit")
+		}
+		if !line3.IsUnstockedExit {
+			t.Error("linea 3 opero cuando ya habia deficit (-9); DEBE marcarse IsUnstockedExit")
 		}
 	})
 }
