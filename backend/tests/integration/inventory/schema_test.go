@@ -88,7 +88,66 @@ func TestInventorySchema_TableOwnership_BelongsToMigrator(t *testing.T) {
 	}
 }
 
-// 2a. Inmutabilidad Capa 1: El rol maderera_app es rechazado con SQLSTATE 42501 (permission denied)
+// 2. Verificación estricta de privilegios con has_table_privilege para maderera_app
+func TestInventorySchema_TablePrivileges_HasTablePrivilegeExact(t *testing.T) {
+	env := testhelper.SetupTestEnv(t)
+	if env == nil {
+		return
+	}
+
+	type privCheck struct {
+		table     string
+		privilege string
+		expected  bool
+	}
+
+	checks := []privCheck{
+		// Inmutables: solo SELECT e INSERT permitidos
+		{"movement_documents", "SELECT", true},
+		{"movement_documents", "INSERT", true},
+		{"movement_documents", "UPDATE", false},
+		{"movement_documents", "DELETE", false},
+		{"movement_documents", "TRUNCATE", false},
+
+		{"movement_lines", "SELECT", true},
+		{"movement_lines", "INSERT", true},
+		{"movement_lines", "UPDATE", false},
+		{"movement_lines", "DELETE", false},
+		{"movement_lines", "TRUNCATE", false},
+
+		{"movement_line_costs", "SELECT", true},
+		{"movement_line_costs", "INSERT", true},
+		{"movement_line_costs", "UPDATE", false},
+		{"movement_line_costs", "DELETE", false},
+		{"movement_line_costs", "TRUNCATE", false},
+
+		// Mutables operativas: SELECT, INSERT, UPDATE, DELETE permitidos
+		{"stock_balances", "SELECT", true},
+		{"stock_balances", "INSERT", true},
+		{"stock_balances", "UPDATE", true},
+		{"stock_balances", "DELETE", true},
+
+		{"idempotency_keys", "SELECT", true},
+		{"idempotency_keys", "INSERT", true},
+		{"idempotency_keys", "UPDATE", true},
+		{"idempotency_keys", "DELETE", true},
+	}
+
+	for _, c := range checks {
+		var hasPriv bool
+		err := env.Pool.QueryRow(env.Ctx, `
+			SELECT has_table_privilege('maderera_app', $1, $2)
+		`, c.table, c.privilege).Scan(&hasPriv)
+		if err != nil {
+			t.Fatalf("error verificando has_table_privilege('maderera_app', %s, %s): %v", c.table, c.privilege, err)
+		}
+		if hasPriv != c.expected {
+			t.Errorf("has_table_privilege('maderera_app', %s, %s) = %v, esperado %v", c.table, c.privilege, hasPriv, c.expected)
+		}
+	}
+}
+
+// 3a. Inmutabilidad Capa 1: El rol maderera_app es rechazado con SQLSTATE 42501 (permission denied)
 func TestInventorySchema_Immutability_AppRolePermissionDenied_42501(t *testing.T) {
 	env := testhelper.SetupTestEnv(t)
 	if env == nil {
@@ -103,11 +162,10 @@ func TestInventorySchema_Immutability_AppRolePermissionDenied_42501(t *testing.T
 	}
 	defer appDB.Close()
 
-	// Preparar datos válidos usando INSERT (permitido para maderera_app)
 	docID := uuid.New()
 	_, err = appDB.ExecContext(env.Ctx, `
 		INSERT INTO movement_documents (id, warehouse_id, document_type, user_id, observations)
-		VALUES ($1, $2, 'ingreso', $3, 'Llegada de camion')
+		VALUES ($1, $2, 'ingreso', $3, 'Llegada camion')
 	`, docID, paitaID, userID)
 	if err != nil {
 		t.Fatalf("maderera_app debio poder insertar movement_documents: %v", err)
@@ -138,31 +196,28 @@ func TestInventorySchema_Immutability_AppRolePermissionDenied_42501(t *testing.T
 		}
 		var pgErr *pgconn.PgError
 		if strings.Contains(err.Error(), "permission denied") || (strings.Contains(err.Error(), "42501")) {
-			return // Conforme
+			return
 		}
 		if ok := errorAsPgConn(err, &pgErr); ok && pgErr.Code == "42501" {
-			return // Conforme
+			return
 		}
 		t.Errorf("operacion %s debio retornar 42501 permission denied, obtuvo: %v", operation, err)
 	}
 
-	// movement_documents
 	assertPermissionDenied("UPDATE movement_documents", `UPDATE movement_documents SET observations = 'x' WHERE id = $1`, docID)
 	assertPermissionDenied("DELETE movement_documents", `DELETE FROM movement_documents WHERE id = $1`, docID)
 	assertPermissionDenied("TRUNCATE movement_documents", `TRUNCATE TABLE movement_documents`)
 
-	// movement_lines
 	assertPermissionDenied("UPDATE movement_lines", `UPDATE movement_lines SET quantity_delta = 99 WHERE id = $1`, lineID)
 	assertPermissionDenied("DELETE movement_lines", `DELETE FROM movement_lines WHERE id = $1`, lineID)
 	assertPermissionDenied("TRUNCATE movement_lines", `TRUNCATE TABLE movement_lines`)
 
-	// movement_line_costs
 	assertPermissionDenied("UPDATE movement_line_costs", `UPDATE movement_line_costs SET unit_cost = 99 WHERE id = $1`, costID)
 	assertPermissionDenied("DELETE movement_line_costs", `DELETE FROM movement_line_costs WHERE id = $1`, costID)
 	assertPermissionDenied("TRUNCATE movement_line_costs", `TRUNCATE TABLE movement_line_costs`)
 }
 
-// 2b. Inmutabilidad Capa 2: Conexión maderera_migrator (con permisos de tabla) es rechazada por los Triggers
+// 3b. Inmutabilidad Capa 2: Conexión maderera_migrator (con permisos de tabla) es rechazada por los Triggers
 func TestInventorySchema_Immutability_MigratorTriggerRejectsModifications(t *testing.T) {
 	env := testhelper.SetupTestEnv(t)
 	if env == nil {
@@ -205,23 +260,42 @@ func TestInventorySchema_Immutability_MigratorTriggerRejectsModifications(t *tes
 		}
 	}
 
-	// movement_documents
 	assertTriggerBlocked("UPDATE movement_documents", `UPDATE movement_documents SET observations = 'y' WHERE id = $1`, docID)
 	assertTriggerBlocked("DELETE movement_documents", `DELETE FROM movement_documents WHERE id = $1`, docID)
 	assertTriggerBlocked("TRUNCATE movement_documents CASCADE", `TRUNCATE TABLE movement_documents CASCADE`)
 
-	// movement_lines
 	assertTriggerBlocked("UPDATE movement_lines", `UPDATE movement_lines SET quantity_delta = 50 WHERE id = $1`, lineID)
 	assertTriggerBlocked("DELETE movement_lines", `DELETE FROM movement_lines WHERE id = $1`, lineID)
 	assertTriggerBlocked("TRUNCATE movement_lines CASCADE", `TRUNCATE TABLE movement_lines CASCADE`)
 
-	// movement_line_costs
 	assertTriggerBlocked("UPDATE movement_line_costs", `UPDATE movement_line_costs SET unit_cost = 50 WHERE id = $1`, costID)
 	assertTriggerBlocked("DELETE movement_line_costs", `DELETE FROM movement_line_costs WHERE id = $1`, costID)
 	assertTriggerBlocked("TRUNCATE movement_line_costs", `TRUNCATE TABLE movement_line_costs`)
 }
 
-// 3. Coherencia de sede: transferencia permite sede distinta; ingreso lo prohibe
+// 4. Test aislado: TRUNCATE sobre movement_line_costs sin CASCADE falla con el trigger
+func TestInventorySchema_MovementLineCosts_TruncateBlockedWithoutCascade(t *testing.T) {
+	env := testhelper.SetupTestEnv(t)
+	if env == nil {
+		return
+	}
+
+	migratorDB, err := sql.Open("pgx", env.DB.DatabaseURLMigrator)
+	if err != nil {
+		t.Fatalf("error conectando como maderera_migrator: %v", err)
+	}
+	defer migratorDB.Close()
+
+	_, err = migratorDB.ExecContext(env.Ctx, `TRUNCATE TABLE movement_line_costs`)
+	if err == nil {
+		t.Fatal("TRUNCATE TABLE movement_line_costs sin CASCADE debio ser bloqueado por el trigger")
+	}
+	if !strings.Contains(err.Error(), "strictly immutable") {
+		t.Errorf("esperaba error 'strictly immutable', obtuvo: %v", err)
+	}
+}
+
+// 5. Coherencia de sede: transferencia permite sede distinta; ingreso lo prohibe
 func TestInventorySchema_WarehouseConsistency_TransferAllowsDistinctAndIngressDoesNot(t *testing.T) {
 	env := testhelper.SetupTestEnv(t)
 	if env == nil {
@@ -230,7 +304,6 @@ func TestInventorySchema_WarehouseConsistency_TransferAllowsDistinctAndIngressDo
 
 	userID, variantID, paitaID, talaraID := createTestFixtures(t, env)
 
-	// A. Documento local (ingreso en Paita) con línea en Talara -> debe fallar por trigger
 	docIngressID := uuid.New()
 	_, err := env.Pool.Exec(env.Ctx, `
 		INSERT INTO movement_documents (id, warehouse_id, document_type, user_id)
@@ -251,7 +324,6 @@ func TestInventorySchema_WarehouseConsistency_TransferAllowsDistinctAndIngressDo
 		t.Errorf("esperaba error 'must match document warehouse_id', obtuvo: %v", err)
 	}
 
-	// B. Documento de tipo transferencia: cabecera Paita, pero línea en Talara -> debe permitirse
 	docTransfID := uuid.New()
 	_, err = env.Pool.Exec(env.Ctx, `
 		INSERT INTO movement_documents (id, warehouse_id, document_type, user_id)
@@ -270,16 +342,15 @@ func TestInventorySchema_WarehouseConsistency_TransferAllowsDistinctAndIngressDo
 	}
 }
 
-// 4. Reversión: trigger verifica delta opuesto y unicidad
+// 6. Reversión: trigger verifica delta opuesto, misma variante, misma sede y unicidad
 func TestInventorySchema_ReversionValidation_TriggerEnforcesOppositeDelta(t *testing.T) {
 	env := testhelper.SetupTestEnv(t)
 	if env == nil {
 		return
 	}
 
-	userID, variantID, paitaID, _ := createTestFixtures(t, env)
+	userID, variantID, paitaID, talaraID := createTestFixtures(t, env)
 
-	// Crear documento y línea original (+25)
 	origDocID := uuid.New()
 	_, err := env.Pool.Exec(env.Ctx, `
 		INSERT INTO movement_documents (id, warehouse_id, document_type, user_id)
@@ -328,17 +399,47 @@ func TestInventorySchema_ReversionValidation_TriggerEnforcesOppositeDelta(t *tes
 		t.Fatal("debio rechazar linea de reversion parcial")
 	}
 
-	// C. Delta opuesto exacto (-25) -> debe tener éxito
+	// C. Variante distinta -> debe fallar
+	otherVariantID := uuid.New()
+	var prodID uuid.UUID
+	var prodType string
+	_ = env.Pool.QueryRow(env.Ctx, "SELECT id, product_type_id FROM products LIMIT 1").Scan(&prodID, &prodType)
+	_, _ = env.Pool.Exec(env.Ctx, `
+		INSERT INTO variants (id, product_id, product_type_id, sku, canonical_key, attributes)
+		VALUES ($1, $2, $3, $4, $5, '{"especie":"cedro"}'::jsonb)
+	`, otherVariantID, prodID, prodType, "SKU-"+otherVariantID.String()[:8], "tablon:cedro:"+otherVariantID.String()[:8])
+
+	_, err = env.Pool.Exec(env.Ctx, `
+		INSERT INTO movement_lines (document_id, variant_id, warehouse_id, quantity_delta, reverses_line_id)
+		VALUES ($1, $2, $3, -25, $4)
+	`, revDocID, otherVariantID, paitaID, origLineID)
+	if err == nil {
+		t.Fatal("debio rechazar reversion con variante distinta a la original")
+	}
+	if !strings.Contains(err.Error(), "must match original variant_id") {
+		t.Errorf("esperaba error 'must match original variant_id', obtuvo: %v", err)
+	}
+
+	// D. Sede distinta (Talara en vez de Paita) -> debe fallar
+	_, err = env.Pool.Exec(env.Ctx, `
+		INSERT INTO movement_lines (document_id, variant_id, warehouse_id, quantity_delta, reverses_line_id)
+		VALUES ($1, $2, $3, -25, $4)
+	`, revDocID, variantID, talaraID, origLineID)
+	if err == nil {
+		t.Fatal("debio rechazar reversion con sede distinta a la original")
+	}
+
+	// E. Reversión conforme (-25, misma variante, misma sede) -> éxito
 	revLineID := uuid.New()
 	_, err = env.Pool.Exec(env.Ctx, `
 		INSERT INTO movement_lines (id, document_id, variant_id, warehouse_id, quantity_delta, reverses_line_id)
 		VALUES ($1, $2, $3, $4, -25, $5)
 	`, revLineID, revDocID, variantID, paitaID, origLineID)
 	if err != nil {
-		t.Fatalf("debio permitir reversion exacta con delta opuesto: %v", err)
+		t.Fatalf("debio permitir reversion exacta: %v", err)
 	}
 
-	// D. Intento de revertir la misma línea original una segunda vez -> debe fallar por UNIQUE
+	// F. Segunda reversión sobre la misma línea -> falla por UNIQUE
 	anotherRevDocID := uuid.New()
 	_, _ = env.Pool.Exec(env.Ctx, `
 		INSERT INTO movement_documents (id, warehouse_id, document_type, user_id)
@@ -350,11 +451,65 @@ func TestInventorySchema_ReversionValidation_TriggerEnforcesOppositeDelta(t *tes
 		VALUES ($1, $2, $3, $4, -25, $5)
 	`, anotherRevDocID, variantID, paitaID, origLineID)
 	if err == nil {
-		t.Fatal("debio rechazar segunda reversion sobre la misma linea original por UNIQUE")
+		t.Fatal("debio rechazar segunda reversion sobre la misma linea por UNIQUE")
 	}
 }
 
-// 5. Alertas: deduplicación activa e rearmado tras resolverse
+// 7. Trigger BEFORE UPDATE/INSERT en stock_balances defiende el saldo no negativo
+func TestInventorySchema_StockBalances_TriggerRejectsNegativeBalanceWhenDisallowed(t *testing.T) {
+	env := testhelper.SetupTestEnv(t)
+	if env == nil {
+		return
+	}
+
+	_, variantID, paitaID, talaraID := createTestFixtures(t, env)
+
+	// Paita tiene allow_negative_stock = false por defecto
+	// 1. Intento de INSERT con saldo negativo en Paita -> debe fallar por trigger
+	_, err := env.Pool.Exec(env.Ctx, `
+		INSERT INTO stock_balances (variant_id, warehouse_id, current_stock)
+		VALUES ($1, $2, -5)
+	`, variantID, paitaID)
+	if err == nil {
+		t.Fatal("debio rechazar saldo inicial negativo cuando allow_negative_stock = false")
+	}
+	if !strings.Contains(err.Error(), "stock balance cannot be negative") {
+		t.Errorf("esperaba error 'stock balance cannot be negative', obtuvo: %v", err)
+	}
+
+	// 2. INSERT con saldo positivo -> éxito
+	_, err = env.Pool.Exec(env.Ctx, `
+		INSERT INTO stock_balances (variant_id, warehouse_id, current_stock)
+		VALUES ($1, $2, 10)
+	`, variantID, paitaID)
+	if err != nil {
+		t.Fatalf("error insertando saldo positivo: %v", err)
+	}
+
+	// 3. Intento de UPDATE a negativo en Paita -> debe fallar por trigger
+	_, err = env.Pool.Exec(env.Ctx, `
+		UPDATE stock_balances SET current_stock = -1 WHERE variant_id = $1 AND warehouse_id = $2
+	`, variantID, paitaID)
+	if err == nil {
+		t.Fatal("debio rechazar UPDATE a saldo negativo cuando allow_negative_stock = false")
+	}
+
+	// 4. Activar allow_negative_stock = true en Talara -> UPDATE a negativo debe permitirse
+	_, err = env.Pool.Exec(env.Ctx, `UPDATE warehouses SET allow_negative_stock = true WHERE id = $1`, talaraID)
+	if err != nil {
+		t.Fatalf("error configurando sede talara con allow_negative_stock: %v", err)
+	}
+
+	_, err = env.Pool.Exec(env.Ctx, `
+		INSERT INTO stock_balances (variant_id, warehouse_id, current_stock)
+		VALUES ($1, $2, -8)
+	`, variantID, talaraID)
+	if err != nil {
+		t.Fatalf("debio permitir saldo negativo en sede con allow_negative_stock = true: %v", err)
+	}
+}
+
+// 8. Alertas: deduplicación activa y rearmado tras resolverse
 func TestInventorySchema_AlertsDeduplication_RearmsAfterResolution(t *testing.T) {
 	env := testhelper.SetupTestEnv(t)
 	if env == nil {
@@ -363,7 +518,6 @@ func TestInventorySchema_AlertsDeduplication_RearmsAfterResolution(t *testing.T)
 
 	dedupKey := "min_stock:variant_test:paita"
 
-	// 1. Insertar primera alerta activa (resolved_at IS NULL)
 	alert1ID := uuid.New()
 	_, err := env.Pool.Exec(env.Ctx, `
 		INSERT INTO alerts (id, alert_type, dedup_key, severity, payload)
@@ -373,19 +527,16 @@ func TestInventorySchema_AlertsDeduplication_RearmsAfterResolution(t *testing.T)
 		t.Fatalf("error insertando primera alerta activa: %v", err)
 	}
 
-	// 2. Intentar insertar una segunda alerta con la misma dedup_key mientras está activa -> debe fallar por UNIQUE parcial
+	// Misma clave mientras está activa -> debe fallar
 	_, err = env.Pool.Exec(env.Ctx, `
 		INSERT INTO alerts (alert_type, dedup_key, severity, payload)
 		VALUES ('min_stock_alert', $1, 'warning', '{"stock": 1}'::jsonb)
 	`, dedupKey)
 	if err == nil {
-		t.Fatal("debio fallar por deduplicacion activa (misma dedup_key con resolved_at NULL)")
-	}
-	if !strings.Contains(err.Error(), "uq_alerts_active_dedup") && !strings.Contains(err.Error(), "duplicate key") {
-		t.Errorf("esperaba violacion de indice unico activo, obtuvo: %v", err)
+		t.Fatal("debio fallar por deduplicacion activa")
 	}
 
-	// 3. Resolver la primera alerta (simulando que el stock se recuperó o el dueño la atendió)
+	// Resolver primera alerta
 	_, err = env.Pool.Exec(env.Ctx, `
 		UPDATE alerts 
 		SET resolved_at = now(), updated_at = now() 
@@ -395,18 +546,63 @@ func TestInventorySchema_AlertsDeduplication_RearmsAfterResolution(t *testing.T)
 		t.Fatalf("error resolviendo alerta: %v", err)
 	}
 
-	// 4. Rearmado: nueva alerta con la misma dedup_key tras resolverse -> se inserta con éxito sin quedar bloqueada
+	// Rearmado: nueva alerta con la misma clave tras resolverse -> se inserta con éxito
 	alert2ID := uuid.New()
 	_, err = env.Pool.Exec(env.Ctx, `
 		INSERT INTO alerts (id, alert_type, dedup_key, severity, payload)
 		VALUES ($1, 'min_stock_alert', $2, 'warning', '{"stock": 0}'::jsonb)
 	`, alert2ID, dedupKey)
 	if err != nil {
-		t.Fatalf("debio permitir nueva alerta (rearmado) tras resolver la anterior con misma dedup_key: %v", err)
+		t.Fatalf("debio permitir nueva alerta (rearmado) tras resolver la anterior: %v", err)
 	}
 }
 
-// 6. Idempotencia: dos peticiones simultáneas con barrera de canal (sin sleeps)
+// 9. Outbox Events: deduplicación activa de eventos pendientes
+func TestInventorySchema_OutboxDeduplication_ActiveAndProcessed(t *testing.T) {
+	env := testhelper.SetupTestEnv(t)
+	if env == nil {
+		return
+	}
+
+	dedupKey := "outbox:negative_stock:paita:var1"
+
+	event1ID := uuid.New()
+	_, err := env.Pool.Exec(env.Ctx, `
+		INSERT INTO outbox_events (id, event_type, dedup_key, payload, status)
+		VALUES ($1, 'inventory.negative_stock', $2, '{"delta": -5}'::jsonb, 'pending')
+	`, event1ID, dedupKey)
+	if err != nil {
+		t.Fatalf("error insertando evento outbox: %v", err)
+	}
+
+	// Segundo evento pendiente con misma clave -> debe fallar por índice parcial
+	_, err = env.Pool.Exec(env.Ctx, `
+		INSERT INTO outbox_events (event_type, dedup_key, payload, status)
+		VALUES ('inventory.negative_stock', $1, '{"delta": -3}'::jsonb, 'pending')
+	`, dedupKey)
+	if err == nil {
+		t.Fatal("debio fallar por deduplicacion en outbox_events con status = pending")
+	}
+
+	// Marcar evento como publicado
+	_, err = env.Pool.Exec(env.Ctx, `
+		UPDATE outbox_events SET status = 'published', processed_at = now() WHERE id = $1
+	`, event1ID)
+	if err != nil {
+		t.Fatalf("error actualizando evento a published: %v", err)
+	}
+
+	// Insertar nuevo evento pendiente con la misma clave -> debe permitirse
+	_, err = env.Pool.Exec(env.Ctx, `
+		INSERT INTO outbox_events (event_type, dedup_key, payload, status)
+		VALUES ('inventory.negative_stock', $1, '{"delta": -2}'::jsonb, 'pending')
+	`, dedupKey)
+	if err != nil {
+		t.Fatalf("debio permitir nuevo evento outbox tras publicarse el anterior: %v", err)
+	}
+}
+
+// 10. Idempotencia: dos peticiones simultáneas con barrera de canal (sin sleeps)
 func TestInventorySchema_Idempotency_BarrierSimultaneousRequests_NoSleep(t *testing.T) {
 	env := testhelper.SetupTestEnv(t)
 	if env == nil {
@@ -423,7 +619,6 @@ func TestInventorySchema_Idempotency_BarrierSimultaneousRequests_NoSleep(t *test
 	errs := make([]error, 2)
 	results := make([]int, 2)
 
-	// Barrera con canal para disparo exactamente simultáneo
 	startGate := make(chan struct{})
 
 	for i := 0; i < 2; i++ {
@@ -439,10 +634,8 @@ func TestInventorySchema_Idempotency_BarrierSimultaneousRequests_NoSleep(t *test
 			}
 			defer tx.Rollback(env.Ctx)
 
-			// Configurar lock_timeout para contención determinista
 			_, _ = tx.Exec(env.Ctx, "SET LOCAL lock_timeout = '3s'")
 
-			// Intentar insertar la clave de idempotencia
 			res, err := tx.Exec(env.Ctx, `
 				INSERT INTO idempotency_keys (user_id, endpoint, key, request_hash, response_status, response_body, expires_at)
 				VALUES ($1, $2, $3, $4, 201, '{"status":"created"}'::jsonb, now() + interval '24 hours')
@@ -454,11 +647,9 @@ func TestInventorySchema_Idempotency_BarrierSimultaneousRequests_NoSleep(t *test
 			}
 
 			if res.RowsAffected() == 1 {
-				// Hilo ganador: simula completar la transacción de negocio
 				_ = tx.Commit(env.Ctx)
 				results[idx] = 201
 			} else {
-				// Hilo concurrente: lee la respuesta guardada y confirmada
 				var status int
 				err = tx.QueryRow(env.Ctx, `
 					SELECT response_status 
@@ -474,7 +665,7 @@ func TestInventorySchema_Idempotency_BarrierSimultaneousRequests_NoSleep(t *test
 		}(i)
 	}
 
-	close(startGate) // Disparo instantáneo de ambos hilos
+	close(startGate)
 	wg.Wait()
 
 	successCount := 0

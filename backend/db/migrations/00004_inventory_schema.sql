@@ -26,6 +26,9 @@ INSERT INTO movement_reasons (code, name, applies_to, requires_observation, is_a
     ('venta_mostrador', 'Venta en Mostrador', 'salida', false, true),
     ('consumo_interno', 'Consumo Interno / Uso Local', 'salida', true, true),
     ('merma_danio', 'Merma por Daño o Deterioro', 'salida', true, true),
+    ('danio_almacen', 'Daño o Rotura en Almacén', 'salida', true, true),
+    ('muestra_comercial', 'Muestra Comercial / Entrega sin Costo', 'salida', true, true),
+    ('devolucion_proveedor', 'Devolución a Proveedor', 'salida', true, true),
     ('ajuste_conteo_positivo', 'Ajuste Físico Sobrante', 'ajuste', true, true),
     ('ajuste_conteo_negativo', 'Ajuste Físico Faltante', 'ajuste', true, true),
     ('apertura_inventario', 'Apertura de Inventario Inicial', 'apertura', false, true),
@@ -55,7 +58,9 @@ CREATE INDEX IF NOT EXISTS idx_movement_documents_type ON movement_documents (do
 CREATE INDEX IF NOT EXISTS idx_movement_documents_user ON movement_documents (user_id);
 
 -- 4. Líneas Inmutables de Movimiento (movement_lines)
+-- seq BIGINT GENERATED ALWAYS AS IDENTITY proporciona orden estrictamente monótono para el Kardex
 CREATE TABLE IF NOT EXISTS movement_lines (
+    seq BIGINT GENERATED ALWAYS AS IDENTITY,
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     document_id UUID NOT NULL REFERENCES movement_documents(id) ON DELETE RESTRICT,
     variant_id UUID NOT NULL REFERENCES variants(id) ON DELETE RESTRICT,
@@ -67,6 +72,8 @@ CREATE TABLE IF NOT EXISTS movement_lines (
     CONSTRAINT chk_movement_lines_quantity_delta CHECK (quantity_delta != 0)
 );
 
+CREATE INDEX IF NOT EXISTS idx_movement_lines_seq ON movement_lines (seq ASC);
+CREATE INDEX IF NOT EXISTS idx_movement_lines_kardex_order ON movement_lines (warehouse_id, variant_id, seq ASC);
 CREATE INDEX IF NOT EXISTS idx_movement_lines_variant_warehouse ON movement_lines (variant_id, warehouse_id);
 CREATE INDEX IF NOT EXISTS idx_movement_lines_document ON movement_lines (document_id);
 CREATE INDEX IF NOT EXISTS idx_movement_lines_unstocked ON movement_lines (variant_id, warehouse_id) WHERE is_unstocked_exit = true;
@@ -91,9 +98,10 @@ CREATE TABLE IF NOT EXISTS stock_balances (
 );
 
 -- 7. Configuración de Stock Mínimo por Sede (variant_min_stocks)
+-- Restricción estricta de borrado (ON DELETE RESTRICT) para proteger auditoría e historial
 CREATE TABLE IF NOT EXISTS variant_min_stocks (
-    variant_id UUID NOT NULL REFERENCES variants(id) ON DELETE CASCADE,
-    warehouse_id UUID NOT NULL REFERENCES warehouses(id) ON DELETE CASCADE,
+    variant_id UUID NOT NULL REFERENCES variants(id) ON DELETE RESTRICT,
+    warehouse_id UUID NOT NULL REFERENCES warehouses(id) ON DELETE RESTRICT,
     quantity INTEGER NOT NULL CHECK (quantity >= 0),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (variant_id, warehouse_id)
@@ -103,7 +111,7 @@ CREATE TABLE IF NOT EXISTS variant_min_stocks (
 CREATE TABLE IF NOT EXISTS outbox_events (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     event_type VARCHAR(50) NOT NULL,
-    dedup_key VARCHAR(100) UNIQUE,
+    dedup_key VARCHAR(100),
     payload JSONB NOT NULL,
     status VARCHAR(20) NOT NULL DEFAULT 'pending',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -111,6 +119,8 @@ CREATE TABLE IF NOT EXISTS outbox_events (
     CONSTRAINT chk_outbox_events_status CHECK (status IN ('pending', 'published', 'failed'))
 );
 
+-- Deduplicación activa de eventos pendientes: eventos publicados no bloquean nuevas emisiones
+CREATE UNIQUE INDEX IF NOT EXISTS uq_outbox_active_dedup ON outbox_events (dedup_key) WHERE status = 'pending' AND dedup_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_outbox_pending ON outbox_events (status, created_at) WHERE status = 'pending';
 
 -- 9. Alertas Visibles para el Dueño (alerts)
@@ -133,7 +143,7 @@ CREATE INDEX IF NOT EXISTS idx_alerts_unresolved ON alerts (severity, created_at
 -- 10. Claves de Idempotencia para Operaciones Críticas (idempotency_keys)
 -- Inserción dentro de la misma transacción de negocio con retención de respuesta guardada
 CREATE TABLE IF NOT EXISTS idempotency_keys (
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     endpoint VARCHAR(100) NOT NULL,
     key VARCHAR(64) NOT NULL,
     request_hash VARCHAR(64) NOT NULL,
@@ -215,20 +225,33 @@ CREATE TRIGGER trg_check_line_warehouse_match
 BEFORE INSERT ON movement_lines
 FOR EACH ROW EXECUTE FUNCTION trg_enforce_movement_line_warehouse();
 
--- C. Trigger de Validación de Reversión (delta opuesto exacto)
+-- C. Trigger de Validación de Reversión (delta opuesto exacto, misma variante y misma sede)
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION trg_validate_reversion_line()
 RETURNS trigger AS $$
 DECLARE
     v_orig_delta INT;
+    v_orig_variant UUID;
+    v_orig_warehouse UUID;
 BEGIN
     IF NEW.reverses_line_id IS NOT NULL THEN
-        SELECT quantity_delta INTO v_orig_delta
+        SELECT quantity_delta, variant_id, warehouse_id
+        INTO v_orig_delta, v_orig_variant, v_orig_warehouse
         FROM movement_lines
         WHERE id = NEW.reverses_line_id;
 
         IF NOT FOUND THEN
             RAISE EXCEPTION 'original line % to reverse does not exist', NEW.reverses_line_id;
+        END IF;
+
+        IF NEW.variant_id IS DISTINCT FROM v_orig_variant THEN
+            RAISE EXCEPTION 'reversion line variant_id (%) must match original variant_id (%)',
+                NEW.variant_id, v_orig_variant;
+        END IF;
+
+        IF NEW.warehouse_id IS DISTINCT FROM v_orig_warehouse THEN
+            RAISE EXCEPTION 'reversion line warehouse_id (%) must match original warehouse_id (%)',
+                NEW.warehouse_id, v_orig_warehouse;
         END IF;
 
         IF NEW.quantity_delta != -v_orig_delta THEN
@@ -245,32 +268,55 @@ CREATE TRIGGER trg_check_reversion_delta
 BEFORE INSERT ON movement_lines
 FOR EACH ROW EXECUTE FUNCTION trg_validate_reversion_line();
 
--- =============================================================================
--- PERMISOS RELACIONALES PARA EL ROL DE APLICACIÓN (maderera_app)
--- Las tablas son propiedad de maderera_migrator.
--- =============================================================================
+-- D. Trigger de Defensa de Saldo No Negativo en stock_balances
 -- +goose StatementBegin
-DO $$
+CREATE OR REPLACE FUNCTION trg_enforce_stock_balance_positive()
+RETURNS trigger AS $$
+DECLARE
+    v_allow_negative BOOLEAN;
 BEGIN
-    IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'maderera_app') THEN
-        -- Revocación explícita de mutaciones destructivas en tablas inmutables
-        REVOKE UPDATE, DELETE, TRUNCATE ON TABLE movement_documents, movement_lines, movement_line_costs FROM maderera_app;
-        GRANT SELECT, INSERT ON TABLE movement_documents, movement_lines, movement_line_costs TO maderera_app;
+    IF NEW.current_stock < 0 THEN
+        SELECT allow_negative_stock INTO v_allow_negative
+        FROM warehouses WHERE id = NEW.warehouse_id;
 
-        -- Permisos operativos sobre tablas mutables
-        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE 
-            movement_reasons, 
-            stock_balances, 
-            variant_min_stocks, 
-            outbox_events, 
-            alerts, 
-            idempotency_keys 
-        TO maderera_app;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'warehouse with id % does not exist', NEW.warehouse_id;
+        END IF;
+
+        IF NOT v_allow_negative THEN
+            RAISE EXCEPTION 'stock balance cannot be negative (% < 0) for warehouse % (allow_negative_stock is false)',
+                NEW.current_stock, NEW.warehouse_id;
+        END IF;
     END IF;
-END $$;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
 -- +goose StatementEnd
 
+CREATE TRIGGER trg_stock_balance_no_negative
+BEFORE UPDATE OR INSERT ON stock_balances
+FOR EACH ROW EXECUTE FUNCTION trg_enforce_stock_balance_positive();
+
+-- =============================================================================
+-- PERMISOS RELACIONALES ESTRICTOS PARA EL ROL DE APLICACIÓN (maderera_app)
+-- No se usa IF EXISTS: si el rol no existe, la migración falla ruidosamente.
+-- =============================================================================
+REVOKE UPDATE, DELETE, TRUNCATE ON TABLE movement_documents, movement_lines, movement_line_costs FROM maderera_app;
+GRANT SELECT, INSERT ON TABLE movement_documents, movement_lines, movement_line_costs TO maderera_app;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE 
+    movement_reasons, 
+    stock_balances, 
+    variant_min_stocks, 
+    outbox_events, 
+    alerts, 
+    idempotency_keys 
+TO maderera_app;
+
 -- +goose Down
+DROP TRIGGER IF EXISTS trg_stock_balance_no_negative ON stock_balances;
+DROP FUNCTION IF EXISTS trg_enforce_stock_balance_positive();
+
 DROP TRIGGER IF EXISTS trg_check_reversion_delta ON movement_lines;
 DROP FUNCTION IF EXISTS trg_validate_reversion_line();
 
