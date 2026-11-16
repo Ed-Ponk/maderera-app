@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS roles (
 -- Siembra idempotente de roles base
 INSERT INTO roles (id, description) VALUES
     ('dueño', 'Dueño con acceso total y administración global del negocio'),
-    ('administrador', 'Administrativo de sede con control operativo y costos'),
+    ('administrativo', 'Personal administrativo con control operativo y costos'),
     ('ventas', 'Vendedor con registro de salidas comerciales sin acceso a costos'),
     ('encargado_almacen', 'Encargado de patio/almacén con registro físico de movimientos sin costos')
 ON CONFLICT (id) DO UPDATE SET description = EXCLUDED.description;

@@ -27,8 +27,8 @@ func TestAuditLog_BuildEntryFromDiff(t *testing.T) {
 	}
 
 	after := map[string]interface{}{
-		"role_id":    "administrador", // Modificado
-		"is_active":  true,            // Sin cambios (no debe entrar al diff)
+		"role_id":    "administrativo", // Modificado
+		"is_active":  true,             // Sin cambios (no debe entrar al diff)
 		"first_name": "Arnold",        // Sin cambios (no debe entrar al diff)
 		"phone":      "999888777",     // Agregado
 		// address fue eliminado de after
@@ -63,7 +63,7 @@ func TestAuditLog_BuildEntryFromDiff(t *testing.T) {
 	}
 
 	// Campo modificado
-	if entry.OldData["role_id"] != "ventas" || entry.NewData["role_id"] != "administrador" {
+	if entry.OldData["role_id"] != "ventas" || entry.NewData["role_id"] != "administrativo" {
 		t.Errorf("role_id diff incorrecto: old=%v, new=%v", entry.OldData["role_id"], entry.NewData["role_id"])
 	}
 

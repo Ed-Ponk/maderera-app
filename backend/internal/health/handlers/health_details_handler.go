@@ -39,8 +39,8 @@ func (h *HealthDetailsHandler) HealthDetails(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// Exige rol explicito: Dueno o Administrador (Adjustment 10)
-	if actor.Role != "dueño" && actor.Role != "administrador" {
+	// Exige rol explicito: Dueno o Administrativo (Adjustment 9)
+	if actor.Role != "dueño" && actor.Role != "administrativo" {
 		response.Error(w, r, apperrors.New(apperrors.CodePermissionDenied))
 		return
 	}

@@ -42,7 +42,7 @@ func TestInvariant_AddNewWarehouse_DynamicExecution(t *testing.T) {
 		Email:              "admin.piura@madererasjt.pe",
 		FullName:           "Admin Piura Norte",
 		PasswordHash:       hash,
-		RoleID:             "administrador",
+		RoleID:             "administrativo",
 		IsActive:           true,
 		MustChangePassword: false,
 		TokenVersion:       1,

@@ -64,7 +64,33 @@ func TestHealthEndpoint_AuthenticatedVsPublic(t *testing.T) {
 		t.Fatalf("ventas debio recibir 403 en health/details, obtuvo %d", recDetailsVentas.Code)
 	}
 
-	// 4. Crear usuario rol Dueño
+	// 4. Crear usuario rol Administrativo
+	adminID := uuid.New()
+	hashAdmin, _ := auth.HashPassword("ClaveAdmin2026!")
+	adminUser := &domain.User{
+		ID:                 adminID,
+		Email:              "admin.salud@madererasjt.pe",
+		FullName:           "Administrativo Salud",
+		PasswordHash:       hashAdmin,
+		RoleID:             "administrativo",
+		IsActive:           true,
+		MustChangePassword: false,
+		TokenVersion:       1,
+	}
+	_ = env.Identity.UserRepo.Create(env.Ctx, adminUser)
+	tokenAdmin, _ := auth.GenerateAccessToken(adminID, adminUser.Email, "administrativo", 1, env.Config.JWTSecret, 15*time.Minute)
+
+	// GET /api/v1/health/details con rol Administrativo -> 200 OK con metricas
+	reqDetailsAdmin := httptest.NewRequest(http.MethodGet, "/api/v1/health/details", nil)
+	reqDetailsAdmin.Header.Set("Authorization", "Bearer "+tokenAdmin)
+	recDetailsAdmin := httptest.NewRecorder()
+	env.Router.ServeHTTP(recDetailsAdmin, reqDetailsAdmin)
+
+	if recDetailsAdmin.Code != http.StatusOK {
+		t.Fatalf("administrativo debio recibir 200 en health/details, obtuvo %d: %s", recDetailsAdmin.Code, recDetailsAdmin.Body.String())
+	}
+
+	// 5. Crear usuario rol Dueño
 	duenoID := uuid.New()
 	hashDueno, _ := auth.HashPassword("ClaveDueno2026!")
 	duenoUser := &domain.User{

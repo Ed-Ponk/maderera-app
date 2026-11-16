@@ -107,10 +107,10 @@ func TestAuditLog_RoleAndWarehouseChanges(t *testing.T) {
 
 	actorID := uuid.New()
 
-	// Actualizar rol de 'ventas' a 'administrador' y sedes de [A] a [A, B]
+	// Actualizar rol de 'ventas' a 'administrativo' y sedes de [A] a [A, B]
 	err := env.Identity.UpdateUserScopeUC.Execute(env.Ctx, usecases.UpdateUserScopeInput{
 		TargetUserID: userID,
-		NewRole:      "administrador",
+		NewRole:      "administrativo",
 		WarehouseIDs: []uuid.UUID{warehouseA, warehouseB},
 		ActorID:      actorID,
 		ActorRole:    "dueño",
@@ -137,7 +137,7 @@ func TestAuditLog_RoleAndWarehouseChanges(t *testing.T) {
 	if action != "user.scope_updated" || actorRole != "dueño" {
 		t.Errorf("datos de cabecera de auditoria invalidos: action=%s, actorRole=%s", action, actorRole)
 	}
-	if oldRole != "ventas" || newRole != "administrador" {
+	if oldRole != "ventas" || newRole != "administrativo" {
 		t.Errorf("diff de roles incorrecto: old=%s, new=%s", oldRole, newRole)
 	}
 }
