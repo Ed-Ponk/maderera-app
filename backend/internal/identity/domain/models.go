@@ -1,10 +1,23 @@
 package domain
 
 import (
+	"errors"
+	"regexp"
 	"time"
 
 	"github.com/google/uuid"
 )
+
+var warehouseCodeRegex = regexp.MustCompile(`^[A-Z0-9_]{3,20}$`)
+
+// ValidateWarehouseCode valida que el código de sede sea canónico:
+// entre 3 y 20 caracteres alfanuméricos en mayúsculas (ej. PAITA, CHICLAYO, TALARA).
+func ValidateWarehouseCode(code string) error {
+	if !warehouseCodeRegex.MatchString(code) {
+		return errors.New("el código de sede debe tener entre 3 y 20 caracteres en mayúsculas, dígitos o guion bajo (ej. PAITA, CHICLAYO, TALARA)")
+	}
+	return nil
+}
 
 type User struct {
 	ID                 uuid.UUID

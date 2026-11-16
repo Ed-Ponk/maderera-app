@@ -87,7 +87,7 @@ import { Warehouse } from '../../core/models/warehouse.models';
                   [(ngModel)]="newWarehouse.code"
                   name="code"
                   class="form-control"
-                  placeholder="Código identificador"
+                  placeholder="Ej. PAITA, CHICLAYO, TALARA"
                 />
               </div>
 

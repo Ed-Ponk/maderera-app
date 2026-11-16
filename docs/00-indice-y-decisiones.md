@@ -39,10 +39,10 @@ Términos del negocio utilizados en el patio, almacén y oficinas de la Maderera
 - **Corte:** Operación atómica de taller en patio que descuenta una pieza madre (ej. 1 tablón de 10 pies) e ingresa simultáneamente dos o más piezas hijas de menor longitud (ej. una de 6 pies y otra de 4 pies), registrando merma si hubiera pérdida por sierra o defecto.
 - **Merma:** Pérdida física de material maderero producida por desaserrado, cepillado, pudrición, polilla o daño mecánico durante el flete.
 - **Kardex:** Registro cronológico, inmutable y auditable de todos los ingresos, salidas, transferencias y ajustes de una variante específica en una sede determinada, reflejando el saldo resultante tras cada movimiento.
-- **Sede:** Local físico de operación de la empresa con inventario independiente. Sedes del negocio:
-  - *Paita:* Sede principal, patio central de recepción de camiones y distribución mayorista.
-  - *Chiclayo:* Tienda y almacén comercial.
-  - *Talara:* Tienda de venta directa y patio de despacho.
+- **Sede:** Local físico de operación de la empresa con inventario independiente. Posee un código canónico único en mayúsculas (entre 3 y 20 caracteres alfanuméricos o guion bajo, validado por backend con `^[A-Z0-9_]{3,20}$`). Sedes iniciales del negocio:
+  - *PAITA (Paita):* Sede principal, patio central de recepción de camiones y distribución mayorista.
+  - *CHICLAYO (Chiclayo):* Tienda y almacén comercial.
+  - *TALARA (Talara):* Tienda de venta directa y patio de despacho.
 - **Costo pendiente:** Estado transitorio de una línea de inventario registrada por un *Encargado de almacén* durante un ingreso físico en patio, donde `unit_cost IS NULL` debido a que el encargado no tiene acceso a las facturas de compra. Dueño y Administrativo tienen la facultad de completarlo una única vez.
 - **Apertura sin costo:** Estado de líneas de inventario cargadas durante la importación inicial de apertura donde no se disponía del costo de compra histórico (`unit_cost IS NULL`). Se gestiona en una bandeja separada de los ingresos cotidianos para no mezclar la operación diaria con la carga histórica.
 - **Despacho de transferencia:** Acción de salida de mercadería en la sede origen que descuenta de inmediato el saldo local disponible y coloca la madera en estado `en tránsito`.

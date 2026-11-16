@@ -47,6 +47,10 @@ func (uc *CreateWarehouseUseCase) Execute(ctx context.Context, input CreateWareh
 		return nil, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "El código y el nombre de la sede son obligatorios.")
 	}
 
+	if err := domain.ValidateWarehouseCode(code); err != nil {
+		return nil, apperrors.NewWithMessage(apperrors.CodeInvalidInput, err.Error())
+	}
+
 	newW := &domain.Warehouse{
 		ID:       uuid.New(),
 		Code:     code,
