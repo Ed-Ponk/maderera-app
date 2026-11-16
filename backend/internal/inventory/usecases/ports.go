@@ -24,6 +24,7 @@ type InventoryRepository interface {
 	GetWarehouseAllowNegative(ctx context.Context, warehouseID uuid.UUID) (bool, error)
 	GetReasonByCode(ctx context.Context, code string) (*domain.MovementReason, error)
 	GetReasonByID(ctx context.Context, id uuid.UUID) (*domain.MovementReason, error)
+	GetStockByWarehouse(ctx context.Context, warehouseID uuid.UUID) ([]domain.StockBalance, error)
 
 	// Ejecución atómica transaccional
 	ExecuteTransaction(ctx context.Context, fn func(txRepo InventoryTxRepository) error) error
@@ -31,15 +32,17 @@ type InventoryRepository interface {
 
 // InventoryTxRepository expone las operaciones transaccionales para ejecutar movimientos atómicos.
 type InventoryTxRepository interface {
-	// Idempotencia
-	AcquireIdempotencyLock(ctx context.Context, lockKey string) error
-	GetIdempotencyRecord(ctx context.Context, userID uuid.UUID, endpoint, key string) (*IdempotencyRecord, error)
-	SaveIdempotencyRecord(ctx context.Context, userID uuid.UUID, endpoint, key, requestHash string, status int, body []byte) error
+	// Idempotencia dentro de la transacción de negocio (sin advisory locks globales)
+	ReserveIdempotency(ctx context.Context, userID uuid.UUID, endpoint, key, requestHash string) (*IdempotencyRecord, error)
+	SaveIdempotency(ctx context.Context, userID uuid.UUID, endpoint, key string, status int, body []byte) error
 
 	// Protocolo de bloqueo en orden canónico determinista anti-deadlock
 	EnsureStockBalanceRows(ctx context.Context, keys []domain.StockKey) error
 	LockStockBalances(ctx context.Context, keys []domain.StockKey) (map[domain.StockKey]*domain.StockBalance, error)
 	UpdateStockBalance(ctx context.Context, variantID, warehouseID uuid.UUID, newStock int, updatedAt time.Time) error
+
+	// Stock mínimo
+	GetMinStocks(ctx context.Context, warehouseID uuid.UUID, variantIDs []uuid.UUID) (map[uuid.UUID]int, error)
 
 	// Persistencia inmutable de movimientos
 	CreateMovementDocument(ctx context.Context, doc *domain.MovementDocument) error
@@ -48,6 +51,7 @@ type InventoryTxRepository interface {
 	// Alertas y Outbox
 	CreateOutboxEvent(ctx context.Context, eventType, dedupKey string, payload []byte) error
 	CreateAlert(ctx context.Context, alertType, dedupKey, severity string, payload []byte) error
+	ResolveAlert(ctx context.Context, dedupKey string) error
 
 	// Auditoría
 	CreateAuditLog(ctx context.Context, entry *auditDomain.AuditEntry) error

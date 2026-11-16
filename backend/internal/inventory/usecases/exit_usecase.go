@@ -133,16 +133,13 @@ func (uc *RegisterExitUseCase) Execute(ctx context.Context, input RegisterExitIn
 	// 8. Ejecución transaccional atómica
 	var result RegisterExitResult
 	txErr := uc.repo.ExecuteTransaction(ctx, func(txRepo InventoryTxRepository) error {
-		// 8.1 Idempotencia
+		// 8.1 Idempotencia: reserva en idempotency_keys dentro de la transacción (bloqueo por fila nativo)
 		if input.IdempotencyKey != "" {
-			if err := txRepo.AcquireIdempotencyLock(ctx, input.IdempotencyKey); err != nil {
-				return err
-			}
-			rec, err := txRepo.GetIdempotencyRecord(ctx, input.ActorID, input.Endpoint, input.IdempotencyKey)
+			rec, err := txRepo.ReserveIdempotency(ctx, input.ActorID, input.Endpoint, input.IdempotencyKey, input.RequestHash)
 			if err != nil {
 				return err
 			}
-			if rec != nil {
+			if rec != nil && rec.ResponseStatus != 0 {
 				if rec.RequestHash != input.RequestHash {
 					return apperrors.NewWithMessage(apperrors.CodeIdempotencyHashMismatch, "idempotency key reused with different request payload")
 				}
@@ -194,12 +191,9 @@ func (uc *RegisterExitUseCase) Execute(ctx context.Context, input RegisterExitIn
 		}
 
 		// 8.5 Regla de negocio para salida sin stock:
+		// El documento permite stock negativo por sede para cualquier rol que registre salidas,
+		// siempre que la sede lo tenga habilitado (allowNegative=true) y se incluya observación obligatoria.
 		if hasUnstocked {
-			// El Encargado NO puede autorizar salidas que provoquen stock negativo
-			if input.ActorRole == "encargado" {
-				return apperrors.NewWithMessage(apperrors.CodeNegativeStockForbidden, "tu rol no tiene permiso para registrar salidas que dejen el stock en negativo. Solicita a Ventas o a un Administrador registrar esta salida.")
-			}
-			// La observación es obligatoria
 			if strings.TrimSpace(doc.Observations) == "" {
 				return apperrors.NewWithMessage(apperrors.CodeInvalidInput, "la observacion es obligatoria para salidas sin stock")
 			}
@@ -246,7 +240,35 @@ func (uc *RegisterExitUseCase) Execute(ctx context.Context, input RegisterExitIn
 			}
 		}
 
-		// 8.10 Auditoría
+		// 8.10 Cruce descendente de stock mínimo (alerta visible al caer bajo el umbral configurado)
+		variantIDs := make([]uuid.UUID, 0, len(canonicalKeys))
+		for _, k := range canonicalKeys {
+			variantIDs = append(variantIDs, k.VariantID)
+		}
+		minStocks, err := txRepo.GetMinStocks(ctx, input.WarehouseID, variantIDs)
+		if err == nil && len(minStocks) > 0 {
+			for _, k := range canonicalKeys {
+				if minStock, ok := minStocks[k.VariantID]; ok {
+					finalBal := balances[k].CurrentStock
+					delta := consolidated[k]
+					initialBal := finalBal - delta // delta es negativo en salida
+					// Cruce descendente estricto: estaba por encima o igual y desciende por debajo
+					if initialBal >= minStock && finalBal < minStock {
+						minDedupKey := fmt.Sprintf("min_stock:%s:%s", input.WarehouseID, k.VariantID)
+						payload, _ := json.Marshal(map[string]any{
+							"warehouse_id":  input.WarehouseID,
+							"variant_id":    k.VariantID,
+							"current_stock": finalBal,
+							"min_stock":     minStock,
+						})
+						_ = txRepo.CreateAlert(ctx, "min_stock", minDedupKey, "warning", payload)
+						_ = txRepo.CreateOutboxEvent(ctx, "inventory.min_stock_exceeded", minDedupKey, payload)
+					}
+				}
+			}
+		}
+
+		// 8.11 Auditoría
 		actorID := input.ActorID
 		warehouseID := doc.WarehouseID
 		auditEntry := &auditDomain.AuditEntry{
@@ -282,7 +304,7 @@ func (uc *RegisterExitUseCase) Execute(ctx context.Context, input RegisterExitIn
 
 		if input.IdempotencyKey != "" {
 			body, _ := json.Marshal(result)
-			if err := txRepo.SaveIdempotencyRecord(ctx, input.ActorID, input.Endpoint, input.IdempotencyKey, input.RequestHash, 201, body); err != nil {
+			if err := txRepo.SaveIdempotency(ctx, input.ActorID, input.Endpoint, input.IdempotencyKey, 201, body); err != nil {
 				return err
 			}
 		}

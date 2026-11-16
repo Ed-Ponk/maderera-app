@@ -142,16 +142,13 @@ func (uc *RegisterIngressUseCase) Execute(ctx context.Context, input RegisterIng
 	// 8. Ejecución en transacción atómica
 	var result RegisterIngressResult
 	txErr := uc.repo.ExecuteTransaction(ctx, func(txRepo InventoryTxRepository) error {
-		// 8.1 Idempotencia: tomar advisory lock
+		// 8.1 Idempotencia: reserva en idempotency_keys dentro de la transacción (bloqueo por fila nativo)
 		if input.IdempotencyKey != "" {
-			if err := txRepo.AcquireIdempotencyLock(ctx, input.IdempotencyKey); err != nil {
-				return err
-			}
-			rec, err := txRepo.GetIdempotencyRecord(ctx, input.ActorID, input.Endpoint, input.IdempotencyKey)
+			rec, err := txRepo.ReserveIdempotency(ctx, input.ActorID, input.Endpoint, input.IdempotencyKey, input.RequestHash)
 			if err != nil {
 				return err
 			}
-			if rec != nil {
+			if rec != nil && rec.ResponseStatus != 0 {
 				if rec.RequestHash != input.RequestHash {
 					return apperrors.NewWithMessage(apperrors.CodeIdempotencyHashMismatch, "idempotency key reused with different request payload")
 				}
@@ -198,7 +195,27 @@ func (uc *RegisterIngressUseCase) Execute(ctx context.Context, input RegisterIng
 			return err
 		}
 
-		// 8.6 Auditoría
+		// 8.6 Rearmado de alerta de stock mínimo al superar o igualar el umbral (cruce ascendente)
+		variantIDs := make([]uuid.UUID, 0, len(canonicalKeys))
+		for _, k := range canonicalKeys {
+			variantIDs = append(variantIDs, k.VariantID)
+		}
+		minStocks, err := txRepo.GetMinStocks(ctx, input.WarehouseID, variantIDs)
+		if err == nil && len(minStocks) > 0 {
+			for _, k := range canonicalKeys {
+				if minStock, ok := minStocks[k.VariantID]; ok {
+					finalBal := balances[k].CurrentStock
+					delta := consolidated[k]
+					initialBal := finalBal - delta // delta es positivo en ingreso
+					if initialBal < minStock && finalBal >= minStock {
+						minDedupKey := fmt.Sprintf("min_stock:%s:%s", input.WarehouseID, k.VariantID)
+						_ = txRepo.ResolveAlert(ctx, minDedupKey)
+					}
+				}
+			}
+		}
+
+		// 8.7 Auditoría
 		actorID := input.ActorID
 		warehouseID := doc.WarehouseID
 		auditEntry := &auditDomain.AuditEntry{
@@ -232,7 +249,7 @@ func (uc *RegisterIngressUseCase) Execute(ctx context.Context, input RegisterIng
 
 		if input.IdempotencyKey != "" {
 			body, _ := json.Marshal(result)
-			if err := txRepo.SaveIdempotencyRecord(ctx, input.ActorID, input.Endpoint, input.IdempotencyKey, input.RequestHash, 201, body); err != nil {
+			if err := txRepo.SaveIdempotency(ctx, input.ActorID, input.Endpoint, input.IdempotencyKey, 201, body); err != nil {
 				return err
 			}
 		}
