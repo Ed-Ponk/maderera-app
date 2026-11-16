@@ -37,12 +37,13 @@ func SetupTestEnv(t *testing.T) *TestEnv {
 	isCI := os.Getenv("CI") == "true" || os.Getenv("CI") == "1"
 	skipIntegration := os.Getenv("SKIP_INTEGRATION") == "1"
 
+	if skipIntegration && !isCI {
+		t.Skip("Omitiendo prueba de integracion por SKIP_INTEGRATION=1 explicito")
+		return nil
+	}
+
 	testDB, err := testdb.SetupPostgres(ctx)
 	if err != nil {
-		if skipIntegration && !isCI {
-			t.Skipf("Omitiendo prueba de integracion por SKIP_INTEGRATION=1 explicito: %v", err)
-			return nil
-		}
 		t.Fatalf("FALLO CRITICO: Docker no es accesible para pruebas de integracion y SKIP_INTEGRATION no esta activo (en CI esta prohibido omitir): %v", err)
 		return nil
 	}

@@ -23,12 +23,13 @@ func TestHealthEndpoint_Integration(t *testing.T) {
 	isCI := os.Getenv("CI") == "true" || os.Getenv("CI") == "1"
 	skipIntegration := os.Getenv("SKIP_INTEGRATION") == "1"
 
+	if skipIntegration && !isCI {
+		t.Skip("Omitiendo prueba con testcontainers por SKIP_INTEGRATION=1 explicito")
+		return
+	}
+
 	testDB, err := testdb.SetupPostgres(ctx)
 	if err != nil {
-		if skipIntegration && !isCI {
-			t.Skipf("Omitiendo prueba con testcontainers por SKIP_INTEGRATION=1 explicito: %v", err)
-			return
-		}
 		t.Fatalf("FALLO CRITICO: Docker no es accesible para pruebas de integracion y SKIP_INTEGRATION no esta activo (en CI esta prohibido omitir): %v", err)
 		return
 	}

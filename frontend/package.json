@@ -12,7 +12,7 @@
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
     "lint:boundaries": "node scripts/check-import-boundaries.mjs",
-    "test": "npx esbuild tests/unit/real-code.test.ts --bundle --platform=node --format=esm --packages=external --outfile=tests/.compiled/real-code.test.mjs && node --test tests/.compiled/real-code.test.mjs && node --test tests/auth-flow.test.mjs"
+    "test": "ng test"
   },
   "dependencies": {
     "@angular/animations": "^18.2.13",
@@ -31,6 +31,9 @@
     "@angular-devkit/build-angular": "^18.2.13",
     "@angular/cli": "^18.2.13",
     "@angular/compiler-cli": "^18.2.13",
+    "@types/jest": "^29.5.14",
+    "jest": "^29.7.0",
+    "jest-environment-jsdom": "^29.7.0",
     "typescript": "~5.5.2"
   }
 }
