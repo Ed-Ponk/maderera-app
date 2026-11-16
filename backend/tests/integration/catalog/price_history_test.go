@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"maderera/backend/internal/identity/domain"
 	"maderera/backend/platform/auth"
@@ -428,10 +429,22 @@ func TestCatalog_PriceHistory_ConcurrentUpdate_OneSucceedsOtherGets409(t *testin
 		httpBody = rec.Body.String()
 	}()
 
-	// Pequeña espera para garantizar que la Transacción B ya entró a PostgreSQL y está bloqueada por txA
-	time.Sleep(50 * time.Millisecond)
+	// 7. Polling determinista de pg_locks: esperar hasta que la sesión de la petición HTTP quede bloqueada en PostgreSQL
+	var lockAcquired bool
+	for start := time.Now(); time.Since(start) < 5*time.Second; {
+		var waitingLocks int
+		_ = env.Pool.QueryRow(env.Ctx, `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&waitingLocks)
+		if waitingLocks > 0 {
+			lockAcquired = true
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if !lockAcquired {
+		t.Fatalf("polling determinista agotado: la sesión HTTP no quedó bloqueada esperando el lock de txA")
+	}
 
-	// 7. En txA: cerrar la fila P0 e insertar nuevo precio P1 con valid_to = NULL, luego COMMIT
+	// 8. En txA: cerrar la fila P0 e insertar nuevo precio P1 con valid_to = NULL, luego COMMIT
 	_, err = txA.Exec(env.Ctx, `
 		UPDATE variant_prices
 		SET valid_to = transaction_timestamp()
@@ -453,11 +466,168 @@ func TestCatalog_PriceHistory_ConcurrentUpdate_OneSucceedsOtherGets409(t *testin
 		t.Fatalf("error en commit de txA: %v", err)
 	}
 
-	// 8. Esperar que la petición HTTP concurrente finalice tras el desbloqueo
+	// 9. Esperar que la petición HTTP concurrente finalice tras el desbloqueo
 	wg.Wait()
 
 	// La transacción concurrente B debe ser rechazada con 409 Conflict al detectar el precio activo insertado por txA
 	if httpStatus != http.StatusConflict {
 		t.Fatalf("CONCURRENCIA: La transacción simultánea debió fallar con 409 Conflict, obtuvo: %d (body: %s)", httpStatus, httpBody)
+	}
+}
+
+func TestCatalog_PriceHistory_ConcurrentHTTPRequests_Barrier_One200One409(t *testing.T) {
+	env := testhelper.SetupTestEnv(t)
+	if env == nil {
+		return
+	}
+
+	// 1. Sede Paita y usuario Dueño
+	warehouses, err := env.Identity.WarehouseRepo.ListActive(env.Ctx)
+	if err != nil || len(warehouses) == 0 {
+		t.Fatalf("error obteniendo sedes: %v", err)
+	}
+	paitaID := warehouses[0].ID
+
+	ownerPass := "OwnerPriceBarrier2026!"
+	hash, _ := auth.HashPassword(ownerPass)
+	owner := &domain.User{
+		ID:                 uuid.New(),
+		Email:              "owner.barrier@madererasjt.pe",
+		FullName:           "Dueño Barrera Precios",
+		PasswordHash:       hash,
+		RoleID:             "dueño",
+		IsActive:           true,
+		MustChangePassword: false,
+		TokenVersion:       1,
+	}
+	_ = env.Identity.UserRepo.Create(env.Ctx, owner)
+	ownerToken, _ := auth.GenerateAccessToken(owner.ID, owner.Email, owner.RoleID, owner.TokenVersion, env.Config.JWTSecret, 1*time.Hour)
+
+	// 2. Crear variante de prueba
+	products, err := env.Catalog.Repo.ListProducts(env.Ctx, "tablon")
+	if err != nil || len(products) == 0 {
+		t.Fatalf("no se encontró producto base: %v", err)
+	}
+
+	varPayload := map[string]any{
+		"product_id": products[0].ID,
+		"sku":        "TABLON-BARRIER-2X8X14",
+		"attributes": map[string]any{
+			"especie": "tornillo",
+			"calidad": "comercial",
+			"espesor": "2",
+			"ancho":   "8",
+			"largo":   "14",
+		},
+	}
+	vBody, _ := json.Marshal(varPayload)
+	reqVar := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/catalog/products/%s/variants", products[0].ID), bytes.NewReader(vBody))
+	reqVar.Header.Set("Authorization", "Bearer "+ownerToken)
+	reqVar.Header.Set("Content-Type", "application/json")
+	recVar := httptest.NewRecorder()
+	env.Router.ServeHTTP(recVar, reqVar)
+	if recVar.Code != http.StatusCreated {
+		t.Fatalf("fallo al crear variante: %d (%s)", recVar.Code, recVar.Body.String())
+	}
+
+	var createdVar struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(recVar.Body.Bytes(), &createdVar)
+	variantID, _ := uuid.Parse(createdVar.ID)
+
+	// 3. Fijar precio inicial P0
+	initPayload, _ := json.Marshal(map[string]string{
+		"warehouse_id": paitaID.String(),
+		"price":        "10.0000",
+	})
+	reqInit := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/catalog/variants/%s/prices", variantID), bytes.NewReader(initPayload))
+	reqInit.Header.Set("Authorization", "Bearer "+ownerToken)
+	reqInit.Header.Set("Content-Type", "application/json")
+	recInit := httptest.NewRecorder()
+	env.Router.ServeHTTP(recInit, reqInit)
+	if recInit.Code != http.StatusOK {
+		t.Fatalf("fallo fijando precio inicial: %d", recInit.Code)
+	}
+
+	// 4. Conectar como migrador para instalar trigger temporal de micro-espera en variant_prices
+	migratorPool, err := pgxpool.New(env.Ctx, env.DB.DatabaseURLMigrator)
+	if err != nil {
+		t.Fatalf("error conectando como migrador: %v", err)
+	}
+	defer migratorPool.Close()
+
+	_, err = migratorPool.Exec(env.Ctx, `
+		CREATE OR REPLACE FUNCTION test_price_barrier_delay() RETURNS trigger AS $$
+		BEGIN
+			PERFORM pg_sleep(0.05);
+			RETURN NEW;
+		END;
+		$$ LANGUAGE plpgsql;
+
+		CREATE TRIGGER trg_test_price_barrier_delay
+		BEFORE INSERT ON variant_prices
+		FOR EACH ROW EXECUTE FUNCTION test_price_barrier_delay();
+	`)
+	if err != nil {
+		t.Fatalf("error instalando trigger de prueba como migrador: %v", err)
+	}
+	defer func() {
+		_, _ = migratorPool.Exec(env.Ctx, `
+			DROP TRIGGER IF EXISTS trg_test_price_barrier_delay ON variant_prices;
+			DROP FUNCTION IF EXISTS test_price_barrier_delay();
+		`)
+	}()
+
+	// 5. Pre-construir dos peticiones HTTP con precios distintos
+	payloadA, _ := json.Marshal(map[string]string{"warehouse_id": paitaID.String(), "price": "11.0000"})
+	reqA := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/catalog/variants/%s/prices", variantID), bytes.NewReader(payloadA))
+	reqA.Header.Set("Authorization", "Bearer "+ownerToken)
+	reqA.Header.Set("Content-Type", "application/json")
+	recA := httptest.NewRecorder()
+
+	payloadB, _ := json.Marshal(map[string]string{"warehouse_id": paitaID.String(), "price": "12.0000"})
+	reqB := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/catalog/variants/%s/prices", variantID), bytes.NewReader(payloadB))
+	reqB.Header.Set("Authorization", "Bearer "+ownerToken)
+	reqB.Header.Set("Content-Type", "application/json")
+	recB := httptest.NewRecorder()
+
+	// 6. Barrera con canal para disparo exactamente simultáneo
+	startGate := make(chan struct{})
+	var wg sync.WaitGroup
+	var codeA, codeB int
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		<-startGate
+		env.Router.ServeHTTP(recA, reqA)
+		codeA = recA.Code
+	}()
+
+	go func() {
+		defer wg.Done()
+		<-startGate
+		env.Router.ServeHTTP(recB, reqB)
+		codeB = recB.Code
+	}()
+
+	close(startGate)
+	wg.Wait()
+
+	// 7. Aserción estricta: exactamente un 200 OK y un 409 Conflict
+	successCount := 0
+	conflictCount := 0
+	for _, code := range []int{codeA, codeB} {
+		if code == http.StatusOK {
+			successCount++
+		} else if code == http.StatusConflict {
+			conflictCount++
+		}
+	}
+
+	if successCount != 1 || conflictCount != 1 {
+		t.Fatalf("Esperado exactamente un 200 OK y un 409 Conflict con barrera de canal simultánea, obtenido codeA=%d, codeB=%d",
+			codeA, codeB)
 	}
 }

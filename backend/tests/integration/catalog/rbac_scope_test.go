@@ -407,18 +407,32 @@ func TestCatalog_RBAC_AdministrativeCannotSetPriceOutOfScope_AndTalaraUserDoesNo
 			Price         string `json:"price"`
 		} `json:"prices"`
 	}
-	_ = json.Unmarshal(recSalesGet.Body.Bytes(), &variantsResp)
+	if err := json.Unmarshal(recSalesGet.Body.Bytes(), &variantsResp); err != nil {
+		t.Fatalf("error deserializando respuesta de variantes: %v (body: %s)", err, recSalesGet.Body.String())
+	}
 
+	if len(variantsResp) == 0 {
+		t.Fatalf("se esperaba al menos una variante en la respuesta del vendedor de Talara")
+	}
+
+	talaraPriceFound := false
 	for _, v := range variantsResp {
 		if v.ID == variantID.String() {
 			for _, p := range v.Prices {
 				if p.WarehouseCode == "PAITA" {
 					t.Fatalf("FALLO DE AISLAMIENTO: Usuario de Talara NO debe leer precios de Paita. Encontrado precio de Paita (%s) en variante %s", p.Price, v.ID)
 				}
-				if p.WarehouseCode != "TALARA" {
-					t.Errorf("Usuario de Talara sólo debe ver precios de TALARA, encontrado: %s", p.WarehouseCode)
+				if p.WarehouseCode == "TALARA" {
+					talaraPriceFound = true
+					if p.Price != "9.5000" {
+						t.Errorf("precio de Talara esperado '9.5000', obtenido: %s", p.Price)
+					}
 				}
 			}
 		}
+	}
+
+	if !talaraPriceFound {
+		t.Fatalf("se esperaba encontrar el precio vigente de TALARA en la variante consultada por el vendedor de Talara")
 	}
 }

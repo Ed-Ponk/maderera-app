@@ -54,15 +54,15 @@ func TestCatalog_Extensibility_NewProductTypePurelyWithData_AndRejectDuplicates(
 	listonSQL := `
 		-- 1. Crear tipo de producto 'liston'
 		INSERT INTO product_types (id, name, description, measure_profile, price_unit)
-		VALUES ('b3c1a8e2-0000-0000-0000-000000000001', 'Listonería', 'Madera en listones para marcos y remates', 'pie_tablar', 'pie_tablar');
+		VALUES ('liston', 'Listonería', 'Madera en listones para marcos y remates', 'pie_tablar', 'pie_tablar');
 
 		-- 2. Definir sus atributos en una sola sentencia respetando CHECKs
 		INSERT INTO attribute_definitions (product_type_id, attribute_code, name, data_type, canonical_unit, options, is_required, display_order)
 		VALUES 
-		  ('b3c1a8e2-0000-0000-0000-000000000001', 'calidad', 'Calidad Comercial', 'enum', NULL, '["comercial", "selecta"]'::jsonb, true, 1),
-		  ('b3c1a8e2-0000-0000-0000-000000000001', 'espesor', 'Espesor', 'numero', 'in', '[]'::jsonb, true, 2),
-		  ('b3c1a8e2-0000-0000-0000-000000000001', 'ancho', 'Ancho', 'numero', 'in', '[]'::jsonb, true, 3),
-		  ('b3c1a8e2-0000-0000-0000-000000000001', 'largo', 'Largo', 'numero', 'ft', '[]'::jsonb, true, 4);
+		  ('liston', 'calidad', 'Calidad Comercial', 'enum', NULL, '["comercial", "selecta"]'::jsonb, true, 1),
+		  ('liston', 'espesor', 'Espesor', 'numero', 'in', '[]'::jsonb, true, 2),
+		  ('liston', 'ancho', 'Ancho', 'numero', 'in', '[]'::jsonb, true, 3),
+		  ('liston', 'largo', 'Largo', 'numero', 'ft', '[]'::jsonb, true, 4);
 	`
 	_, err = env.Pool.Exec(env.Ctx, listonSQL)
 	if err != nil {
@@ -71,7 +71,7 @@ func TestCatalog_Extensibility_NewProductTypePurelyWithData_AndRejectDuplicates(
 
 	// 3. Crear producto de Listonería mediante la API
 	prodPayload := map[string]string{
-		"product_type_id": "b3c1a8e2-0000-0000-0000-000000000001",
+		"product_type_id": "liston",
 		"code":            "PROD-LISTON",
 		"name":            "Listones de Madera Pino",
 		"description":     "Listones cepillados para marcos",
