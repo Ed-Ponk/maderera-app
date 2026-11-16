@@ -370,8 +370,18 @@ func (h *CatalogHandler) CreateVariant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	productID := req.ProductID
+	if pathID := chi.URLParam(r, "id"); pathID != "" {
+		parsed, err := uuid.Parse(pathID)
+		if err != nil {
+			response.Error(w, r, apperrors.New(apperrors.CodeInvalidInput))
+			return
+		}
+		productID = parsed
+	}
+
 	variant, err := h.createVariantUC.Execute(r.Context(), usecases.CreateVariantInput{
-		ProductID:  req.ProductID,
+		ProductID:  productID,
 		SKU:        req.SKU,
 		Attributes: req.Attributes,
 		ActorID:    actor.UserID,

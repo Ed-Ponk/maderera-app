@@ -233,3 +233,192 @@ func TestCatalog_RBAC_RoleVisibilityAndWarehouseScoping(t *testing.T) {
 		t.Errorf("RESPUESTA DE ENCARGADO EXPONE CAMPOS DE COSTO: %s", rawKeeperJSON)
 	}
 }
+
+func TestCatalog_RBAC_AdministrativeCannotSetPriceOutOfScope_AndTalaraUserDoesNotReadPaitaPrices(t *testing.T) {
+	env := testhelper.SetupTestEnv(t)
+	if env == nil {
+		return
+	}
+
+	// 1. Obtener sedes Paita y Talara
+	warehouses, err := env.Identity.WarehouseRepo.ListActive(env.Ctx)
+	if err != nil || len(warehouses) == 0 {
+		t.Fatalf("error obteniendo sedes: %v", err)
+	}
+	var paitaID, talaraID uuid.UUID
+	for _, w := range warehouses {
+		if w.Code == "PAITA" {
+			paitaID = w.ID
+		} else if w.Code == "TALARA" {
+			talaraID = w.ID
+		}
+	}
+	if paitaID == uuid.Nil || talaraID == uuid.Nil {
+		t.Fatalf("se requieren sedes PAITA y TALARA para la prueba")
+	}
+
+	// 2. Crear Dueño para configuración inicial
+	ownerPass := "OwnerIso2026!"
+	hashO, _ := auth.HashPassword(ownerPass)
+	ownerID := uuid.New()
+	owner := &domain.User{
+		ID:                 ownerID,
+		Email:              "owner.iso@madererasjt.pe",
+		FullName:           "Dueño Aislamiento",
+		PasswordHash:       hashO,
+		RoleID:             "dueño",
+		IsActive:           true,
+		MustChangePassword: false,
+		TokenVersion:       1,
+	}
+	_ = env.Identity.UserRepo.Create(env.Ctx, owner)
+	ownerToken, _ := auth.GenerateAccessToken(owner.ID, owner.Email, owner.RoleID, owner.TokenVersion, env.Config.JWTSecret, 1*time.Hour)
+
+	// 3. Crear variante de Tablón
+	products, err := env.Catalog.Repo.ListProducts(env.Ctx, "tablon")
+	if err != nil || len(products) == 0 {
+		t.Fatalf("no se encontró producto base: %v", err)
+	}
+
+	varPayload := map[string]any{
+		"product_id": products[0].ID,
+		"sku":        "TABLON-ISO-2X6X10",
+		"attributes": map[string]any{
+			"especie": "tornillo",
+			"calidad": "comercial",
+			"espesor": "2",
+			"ancho":   "6",
+			"largo":   "10",
+		},
+	}
+	vBody, _ := json.Marshal(varPayload)
+	reqVar := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/catalog/products/%s/variants", products[0].ID), bytes.NewReader(vBody))
+	reqVar.Header.Set("Authorization", "Bearer "+ownerToken)
+	reqVar.Header.Set("Content-Type", "application/json")
+	recVar := httptest.NewRecorder()
+	env.Router.ServeHTTP(recVar, reqVar)
+	if recVar.Code != http.StatusCreated {
+		t.Fatalf("error creando variante: %d (%s)", recVar.Code, recVar.Body.String())
+	}
+
+	var createdVar struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(recVar.Body.Bytes(), &createdVar)
+	variantID, _ := uuid.Parse(createdVar.ID)
+
+	// 4. Dueño fija precios vigentes en Paita (S/ 8.50) y Talara (S/ 9.50)
+	pBodyPaita, _ := json.Marshal(map[string]string{"warehouse_id": paitaID.String(), "price": "8.5000"})
+	reqP1 := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/catalog/variants/%s/prices", variantID), bytes.NewReader(pBodyPaita))
+	reqP1.Header.Set("Authorization", "Bearer "+ownerToken)
+	reqP1.Header.Set("Content-Type", "application/json")
+	recP1 := httptest.NewRecorder()
+	env.Router.ServeHTTP(recP1, reqP1)
+	if recP1.Code != http.StatusOK {
+		t.Fatalf("error fijando precio Paita: %d", recP1.Code)
+	}
+
+	pBodyTalara, _ := json.Marshal(map[string]string{"warehouse_id": talaraID.String(), "price": "9.5000"})
+	reqP2 := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/catalog/variants/%s/prices", variantID), bytes.NewReader(pBodyTalara))
+	reqP2.Header.Set("Authorization", "Bearer "+ownerToken)
+	reqP2.Header.Set("Content-Type", "application/json")
+	recP2 := httptest.NewRecorder()
+	env.Router.ServeHTTP(recP2, reqP2)
+	if recP2.Code != http.StatusOK {
+		t.Fatalf("error fijando precio Talara: %d", recP2.Code)
+	}
+
+	// 5. Crear usuario Administrativo asignado EXCLUSIVAMENTE a sede Paita
+	adminPass := "AdminPaita2026!"
+	hashA, _ := auth.HashPassword(adminPass)
+	adminID := uuid.New()
+	adminPaita := &domain.User{
+		ID:                 adminID,
+		Email:              "admin.paita@madererasjt.pe",
+		FullName:           "Administrativo Solo Paita",
+		PasswordHash:       hashA,
+		RoleID:             "administrativo",
+		IsActive:           true,
+		MustChangePassword: false,
+		TokenVersion:       1,
+	}
+	_ = env.Identity.UserRepo.Create(env.Ctx, adminPaita)
+	_ = env.Identity.UserRepo.AssignUserWarehouses(env.Ctx, adminPaita.ID, []uuid.UUID{paitaID})
+	adminToken, _ := auth.GenerateAccessToken(adminPaita.ID, adminPaita.Email, adminPaita.RoleID, adminPaita.TokenVersion, env.Config.JWTSecret, 1*time.Hour)
+
+	// 6. Prueba: Administrativo intenta fijar precio en Talara (fuera de su alcance) -> 403 Forbidden
+	pTalaraTry, _ := json.Marshal(map[string]string{"warehouse_id": talaraID.String(), "price": "10.0000"})
+	reqAdminTalara := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/catalog/variants/%s/prices", variantID), bytes.NewReader(pTalaraTry))
+	reqAdminTalara.Header.Set("Authorization", "Bearer "+adminToken)
+	reqAdminTalara.Header.Set("Content-Type", "application/json")
+	recAdminTalara := httptest.NewRecorder()
+	env.Router.ServeHTTP(recAdminTalara, reqAdminTalara)
+
+	if recAdminTalara.Code != http.StatusForbidden {
+		t.Fatalf("FALLO DE AISLAMIENTO: Administrativo sin sede Talara no debe fijar precios en Talara. Esperado 403 Forbidden, obtenido: %d (%s)",
+			recAdminTalara.Code, recAdminTalara.Body.String())
+	}
+
+	// 7. Prueba: Administrativo fija precio en Paita (dentro de su alcance) -> 200 OK
+	pPaitaOk, _ := json.Marshal(map[string]string{"warehouse_id": paitaID.String(), "price": "8.8000"})
+	reqAdminPaita := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/catalog/variants/%s/prices", variantID), bytes.NewReader(pPaitaOk))
+	reqAdminPaita.Header.Set("Authorization", "Bearer "+adminToken)
+	reqAdminPaita.Header.Set("Content-Type", "application/json")
+	recAdminPaita := httptest.NewRecorder()
+	env.Router.ServeHTTP(recAdminPaita, reqAdminPaita)
+
+	if recAdminPaita.Code != http.StatusOK {
+		t.Fatalf("Administrativo debe poder fijar precio en su propia sede Paita. Obtenido: %d (%s)",
+			recAdminPaita.Code, recAdminPaita.Body.String())
+	}
+
+	// 8. Crear usuario de Ventas asignado EXCLUSIVAMENTE a sede Talara
+	salesPass := "SalesTalara2026!"
+	hashS, _ := auth.HashPassword(salesPass)
+	salesID := uuid.New()
+	salesTalara := &domain.User{
+		ID:                 salesID,
+		Email:              "ventas.talara@madererasjt.pe",
+		FullName:           "Vendedor Solo Talara",
+		PasswordHash:       hashS,
+		RoleID:             "ventas",
+		IsActive:           true,
+		MustChangePassword: false,
+		TokenVersion:       1,
+	}
+	_ = env.Identity.UserRepo.Create(env.Ctx, salesTalara)
+	_ = env.Identity.UserRepo.AssignUserWarehouses(env.Ctx, salesTalara.ID, []uuid.UUID{talaraID})
+	salesToken, _ := auth.GenerateAccessToken(salesTalara.ID, salesTalara.Email, salesTalara.RoleID, salesTalara.TokenVersion, env.Config.JWTSecret, 1*time.Hour)
+
+	// 9. Prueba: Usuario de Talara consulta variantes -> NO debe leer precios de Paita
+	reqSalesGet := httptest.NewRequest(http.MethodGet, "/api/v1/catalog/variants", nil)
+	reqSalesGet.Header.Set("Authorization", "Bearer "+salesToken)
+	recSalesGet := httptest.NewRecorder()
+	env.Router.ServeHTTP(recSalesGet, reqSalesGet)
+
+	if recSalesGet.Code != http.StatusOK {
+		t.Fatalf("error consultando variantes como vendedor de Talara: %d", recSalesGet.Code)
+	}
+
+	var variantsResp []struct {
+		ID     string `json:"id"`
+		Prices []struct {
+			WarehouseCode string `json:"warehouse_code"`
+			Price         string `json:"price"`
+		} `json:"prices"`
+	}
+	_ = json.Unmarshal(recSalesGet.Body.Bytes(), &variantsResp)
+
+	for _, v := range variantsResp {
+		if v.ID == variantID.String() {
+			for _, p := range v.Prices {
+				if p.WarehouseCode == "PAITA" {
+					t.Fatalf("FALLO DE AISLAMIENTO: Usuario de Talara NO debe leer precios de Paita. Encontrado precio de Paita (%s) en variante %s", p.Price, v.ID)
+				}
+				if p.WarehouseCode != "TALARA" {
+					t.Errorf("Usuario de Talara sólo debe ver precios de TALARA, encontrado: %s", p.WarehouseCode)
+				}
+			}
+		}
+	}
+}

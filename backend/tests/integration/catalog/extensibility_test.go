@@ -110,7 +110,7 @@ func TestCatalog_Extensibility_NewProductTypePurelyWithData_AndRejectDuplicates(
 	}
 	vBody, _ := json.Marshal(variantPayload)
 
-	reqVar := httptest.NewRequest(http.MethodPost, "/api/v1/catalog/variants", bytes.NewReader(vBody))
+	reqVar := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/catalog/products/%s/variants", productUUID), bytes.NewReader(vBody))
 	reqVar.Header.Set("Authorization", "Bearer "+ownerToken)
 	reqVar.Header.Set("Content-Type", "application/json")
 	recVar := httptest.NewRecorder()
@@ -150,7 +150,7 @@ func TestCatalog_Extensibility_NewProductTypePurelyWithData_AndRejectDuplicates(
 	}
 	dupBody, _ := json.Marshal(duplicatePayload)
 
-	reqDup := httptest.NewRequest(http.MethodPost, "/api/v1/catalog/variants", bytes.NewReader(dupBody))
+	reqDup := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/catalog/products/%s/variants", productUUID), bytes.NewReader(dupBody))
 	reqDup.Header.Set("Authorization", "Bearer "+ownerToken)
 	reqDup.Header.Set("Content-Type", "application/json")
 	recDup := httptest.NewRecorder()

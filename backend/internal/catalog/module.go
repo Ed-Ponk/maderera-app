@@ -103,6 +103,7 @@ func (m *Module) RegisterRoutes(r chi.Router, authMW, pwdMW func(http.Handler) h
 
 			// Variantes
 			adminRouter.Post("/variants", m.Handler.CreateVariant)
+			adminRouter.Post("/products/{id}/variants", m.Handler.CreateVariant)
 			adminRouter.Put("/variants/{id}", m.Handler.UpdateVariant)
 			adminRouter.Post("/variants/{id}/deactivate", m.Handler.DeactivateVariant)
 			adminRouter.Post("/variants/{id}/activate", m.Handler.ActivateVariant)
