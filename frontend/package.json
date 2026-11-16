@@ -11,7 +11,8 @@
     "start": "ng serve --proxy-config proxy.conf.json",
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
-    "lint:boundaries": "node scripts/check-import-boundaries.mjs"
+    "lint:boundaries": "node scripts/check-import-boundaries.mjs",
+    "test": "node --test tests/**/*.test.mjs"
   },
   "dependencies": {
     "@angular/animations": "^18.2.13",

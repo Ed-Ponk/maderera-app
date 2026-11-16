@@ -76,6 +76,7 @@ run-web:
 test: check-env
 	$(WITH_ENV) cd backend && go test -v -count=1 -race ./...
 	cd frontend && npm run lint:boundaries
+	cd frontend && npm test
 
 test-arch:
 	cd backend && go test -v ./tests/arch/...

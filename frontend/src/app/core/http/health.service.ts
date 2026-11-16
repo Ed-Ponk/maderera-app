@@ -9,6 +9,15 @@ export interface SystemHealth {
   latencyMs?: number;
 }
 
+export interface HealthDetails {
+  status: string;
+  database: {
+    status: string;
+    latency_ms: number;
+  };
+  uptime_seconds: number;
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -16,6 +25,7 @@ export class HealthService {
   private readonly http = inject(HttpClient);
 
   readonly health = signal<SystemHealth | null>(null);
+  readonly details = signal<HealthDetails | null>(null);
   readonly loading = signal<boolean>(false);
   readonly error = signal<string | null>(null);
 
@@ -47,6 +57,15 @@ export class HealthService {
           this.error.set(err.message || 'Error consultando salud del sistema');
           this.loading.set(false);
         }
+      })
+    );
+  }
+
+  checkHealthDetails(): Observable<HealthDetails> {
+    return this.http.get<HealthDetails>('/api/v1/health/details').pipe(
+      tap({
+        next: (res) => this.details.set(res),
+        error: () => this.details.set(null)
       })
     );
   }
