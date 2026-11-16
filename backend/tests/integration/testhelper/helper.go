@@ -55,7 +55,7 @@ func SetupTestEnv(t *testing.T) *TestEnv {
 		JWTSecret:          DefaultTestSecret,
 		CookieSecure:       false,
 		RefreshGracePeriod: 10 * time.Second,
-		AllowedOrigins:     []string{"http://localhost:4200", "http://127.0.0.1:8080"},
+		AllowedOrigins:     []string{"http://localhost:4200"},
 		TrustedProxies:     []string{"127.0.0.1/32", "192.0.2.1/32"},
 	}
 

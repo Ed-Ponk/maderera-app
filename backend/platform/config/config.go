@@ -29,6 +29,7 @@ type Config struct {
 	TrustedProxies       []string
 	InitialOwnerEmail    string
 	InitialOwnerPassword string
+	InitialOwnerName     string
 }
 
 func Load() (*Config, error) {
@@ -67,9 +68,10 @@ func Load() (*Config, error) {
 		RefreshGracePeriod:   gracePeriod,
 		InitialOwnerEmail:    getEnv("INITIAL_OWNER_EMAIL", "dueno@madererasjt.pe"),
 		InitialOwnerPassword: os.Getenv("INITIAL_OWNER_PASSWORD"),
+		InitialOwnerName:     os.Getenv("INITIAL_OWNER_NAME"),
 	}
 
-	originsStr := getEnv("ALLOWED_ORIGINS", "http://localhost:4200,http://127.0.0.1:4200,http://127.0.0.1:8080")
+	originsStr := getEnv("ALLOWED_ORIGINS", "http://localhost:4200")
 	for _, origin := range strings.Split(originsStr, ",") {
 		trimmed := strings.TrimSpace(origin)
 		if trimmed != "" {

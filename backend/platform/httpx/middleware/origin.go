@@ -9,8 +9,10 @@ import (
 	"maderera/backend/platform/httpx/response"
 )
 
-// VerifyOrigin valida que la cabecera Origin (o Referer) coincida con los orígenes permitidos
-// o con el propio host del servidor, previniendo ataques CSRF cross-origin (Adjustment 3).
+// VerifyOrigin valida que la cabecera Origin (o Referer) coincida exactamente con
+// los orígenes permitidos en la lista configurable ALLOWED_ORIGINS.
+// Si el origen está ausente o no figura en la lista permitida, la petición se rechaza
+// con CodeInvalidOrigin (403 Forbidden). No se admite coincidencia ciega por "mismo host".
 func VerifyOrigin(allowedOrigins []string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -24,11 +26,10 @@ func VerifyOrigin(allowedOrigins []string) func(http.Handler) http.Handler {
 				}
 			}
 
-			if origin != "" {
-				if !isOriginAllowed(origin, allowedOrigins, r.Host) {
-					response.Error(w, r, apperrors.New(apperrors.CodeInvalidOrigin))
-					return
-				}
+			// Origen ausente o no permitido -> Rechazar
+			if origin == "" || !isOriginAllowed(origin, allowedOrigins) {
+				response.Error(w, r, apperrors.New(apperrors.CodeInvalidOrigin))
+				return
 			}
 
 			next.ServeHTTP(w, r)
@@ -36,24 +37,12 @@ func VerifyOrigin(allowedOrigins []string) func(http.Handler) http.Handler {
 	}
 }
 
-func isOriginAllowed(origin string, allowed []string, host string) bool {
-	parsedOrigin, err := url.Parse(origin)
-	if err != nil {
-		return false
-	}
-
-	// Coincide directamente con el host actual
-	if strings.EqualFold(parsedOrigin.Host, host) {
-		return true
-	}
-
-	// Coincide con la lista de origenes permitidos configurados
+func isOriginAllowed(origin string, allowed []string) bool {
 	cleanOrigin := strings.TrimRight(origin, "/")
 	for _, a := range allowed {
 		if strings.EqualFold(strings.TrimRight(a, "/"), cleanOrigin) {
 			return true
 		}
 	}
-
 	return false
 }
