@@ -19,6 +19,7 @@ type MovementDocument struct {
 	ReferenceText string
 	Observations  string
 	ReversalOfID  *uuid.UUID
+	IsReversed    bool
 	UserID        uuid.UUID
 	CreatedAt     time.Time
 }
@@ -32,6 +33,17 @@ func (d MovementDocument) Validate(reason *MovementReason) error {
 	}
 	if d.UserID == uuid.Nil {
 		return ErrEmptyUserID
+	}
+
+	// Validación de longitud máxima de campos textuales
+	if len(d.Supplier) > 150 {
+		return ErrSupplierTooLong
+	}
+	if len(d.ReferenceText) > 255 {
+		return ErrReferenceTextTooLong
+	}
+	if len(d.Observations) > 2000 {
+		return ErrObservationTooLong
 	}
 
 	// Validación de reversión en cabecera

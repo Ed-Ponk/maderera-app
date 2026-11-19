@@ -35,9 +35,9 @@ func createTestFixtures(t *testing.T, env *testhelper.TestEnv) (userID, variantI
 
 	variantID = uuid.New()
 	_, err = env.Pool.Exec(env.Ctx, `
-		INSERT INTO variants (id, product_id, product_type_id, sku, canonical_key, attributes)
-		VALUES ($1, $2, $3, $4, $5, '{"especie":"tornillo"}'::jsonb)
-	`, variantID, prodID, prodType, "SKU-"+variantID.String()[:8], "tablon:tornillo:"+variantID.String()[:8])
+		INSERT INTO variants (id, product_id, product_type_id, canonical_key, attributes)
+		VALUES ($1, $2, $3, $4, '{"especie":"tornillo"}'::jsonb)
+	`, variantID, prodID, prodType, "tablon:tornillo:"+variantID.String()[:8])
 	if err != nil {
 		t.Fatalf("error creando variante de prueba: %v", err)
 	}
@@ -407,9 +407,9 @@ func TestInventorySchema_ReversionValidation_TriggerEnforcesOppositeDelta(t *tes
 	var prodType string
 	_ = env.Pool.QueryRow(env.Ctx, "SELECT id, product_type_id FROM products LIMIT 1").Scan(&prodID, &prodType)
 	_, _ = env.Pool.Exec(env.Ctx, `
-		INSERT INTO variants (id, product_id, product_type_id, sku, canonical_key, attributes)
-		VALUES ($1, $2, $3, $4, $5, '{"especie":"cedro"}'::jsonb)
-	`, otherVariantID, prodID, prodType, "SKU-"+otherVariantID.String()[:8], "tablon:cedro:"+otherVariantID.String()[:8])
+		INSERT INTO variants (id, product_id, product_type_id, canonical_key, attributes)
+		VALUES ($1, $2, $3, $4, '{"especie":"cedro"}'::jsonb)
+	`, otherVariantID, prodID, prodType, "tablon:cedro:"+otherVariantID.String()[:8])
 
 	_, err = env.Pool.Exec(env.Ctx, `
 		INSERT INTO movement_lines (document_id, variant_id, warehouse_id, quantity_delta, reverses_line_id)
@@ -839,6 +839,109 @@ func TestInventorySchema_MovementReasons_RequiresReferenceColumn(t *testing.T) {
 	}
 	if !requiresRef {
 		t.Fatal("venta_mostrador debio tener requires_reference = true tras migracion 00005")
+	}
+}
+
+// 14. Verificación exhaustiva de definiciones reales de alerts y outbox_events en PostgreSQL
+func TestInventorySchema_AlertsAndOutboxSchemaDefinitions(t *testing.T) {
+	env := testhelper.SetupTestEnv(t)
+	if env == nil {
+		return
+	}
+
+	foundAlertsDedup := false
+	foundOutboxDedup := false
+
+	for _, tbl := range []string{"alerts", "outbox_events"} {
+		rows, err := env.Pool.Query(env.Ctx, `
+			SELECT indexname, indexdef 
+			FROM pg_indexes 
+			WHERE tablename = $1 
+			ORDER BY indexname
+		`, tbl)
+		if err != nil {
+			t.Fatalf("error consultando indices de %s: %v", tbl, err)
+		}
+		for rows.Next() {
+			var idxName, idxDef string
+			if err := rows.Scan(&idxName, &idxDef); err != nil {
+				t.Fatalf("error escaneando indice: %v", err)
+			}
+			t.Logf("TABLE %s -> INDEX %s: %s", tbl, idxName, idxDef)
+			if idxName == "uq_alerts_active_dedup" {
+				foundAlertsDedup = true
+				if !strings.Contains(idxDef, "(dedup_key)") || !strings.Contains(idxDef, "resolved_at IS NULL") {
+					t.Errorf("uq_alerts_active_dedup definicion inesperada: %s", idxDef)
+				}
+			}
+			if idxName == "uq_outbox_active_dedup" {
+				foundOutboxDedup = true
+				if !strings.Contains(idxDef, "(dedup_key)") || !strings.Contains(idxDef, "'pending'") {
+					t.Errorf("uq_outbox_active_dedup definicion inesperada: %s", idxDef)
+				}
+			}
+		}
+		rows.Close()
+	}
+
+	if !foundAlertsDedup {
+		t.Fatal("TEST FALLIDO: indice requerido uq_alerts_active_dedup no existe en la tabla alerts")
+	}
+	if !foundOutboxDedup {
+		t.Fatal("TEST FALLIDO: indice requerido uq_outbox_active_dedup no existe en la tabla outbox_events")
+	}
+}
+
+// 15. Verificación de estructura real de movement_documents (\d movement_documents)
+func TestInventorySchema_MovementDocumentsDefinition(t *testing.T) {
+	env := testhelper.SetupTestEnv(t)
+	if env == nil {
+		return
+	}
+
+	rows, err := env.Pool.Query(env.Ctx, `
+		SELECT column_name, data_type, is_nullable, column_default
+		FROM information_schema.columns
+		WHERE table_name = 'movement_documents'
+		ORDER BY ordinal_position
+	`)
+	if err != nil {
+		t.Fatalf("error consultando columnas: %v", err)
+	}
+	defer rows.Close()
+
+	t.Log("--- COLUMNAS DE movement_documents ---")
+	for rows.Next() {
+		var col, dtype, nullable string
+		var colDef *string
+		if err := rows.Scan(&col, &dtype, &nullable, &colDef); err != nil {
+			t.Fatalf("scan error: %v", err)
+		}
+		defStr := "NULL"
+		if colDef != nil {
+			defStr = *colDef
+		}
+		t.Logf("Column: %-16s | Type: %-25s | Nullable: %-5s | Default: %s", col, dtype, nullable, defStr)
+	}
+
+	cRows, err := env.Pool.Query(env.Ctx, `
+		SELECT conname, pg_get_constraintdef(oid)
+		FROM pg_constraint
+		WHERE conrelid = 'movement_documents'::regclass
+		ORDER BY conname
+	`)
+	if err != nil {
+		t.Fatalf("error consultando constraints: %v", err)
+	}
+	defer cRows.Close()
+
+	t.Log("--- RESTRICCIONES DE movement_documents ---")
+	for cRows.Next() {
+		var conname, condef string
+		if err := cRows.Scan(&conname, &condef); err != nil {
+			t.Fatalf("scan error: %v", err)
+		}
+		t.Logf("Constraint: %-35s | Def: %s", conname, condef)
 	}
 }
 

@@ -4,15 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	auditDomain "maderera/backend/internal/audit/domain"
 	"maderera/backend/internal/inventory/domain"
 	"maderera/backend/internal/inventory/usecases"
+	apperrors "maderera/backend/platform/errors"
 )
 
 type pgxInventoryRepository struct {
@@ -119,6 +122,368 @@ func (r *pgxInventoryRepository) GetStockByWarehouse(ctx context.Context, wareho
 	return balances, rows.Err()
 }
 
+func (r *pgxInventoryRepository) GetStockForWarehouses(ctx context.Context, warehouseIDs []uuid.UUID) ([]domain.StockBalance, error) {
+	var rows pgx.Rows
+	var err error
+	if len(warehouseIDs) == 0 {
+		rows, err = r.pool.Query(ctx, `
+			SELECT sb.variant_id, sb.warehouse_id, sb.current_stock, sb.updated_at
+			FROM stock_balances sb
+			JOIN warehouses w ON sb.warehouse_id = w.id
+			WHERE w.is_active = true
+			ORDER BY sb.variant_id ASC, sb.warehouse_id ASC
+		`)
+	} else {
+		rows, err = r.pool.Query(ctx, `
+			SELECT sb.variant_id, sb.warehouse_id, sb.current_stock, sb.updated_at
+			FROM stock_balances sb
+			JOIN warehouses w ON sb.warehouse_id = w.id
+			WHERE w.is_active = true AND sb.warehouse_id = ANY($1)
+			ORDER BY sb.variant_id ASC, sb.warehouse_id ASC
+		`, warehouseIDs)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var balances []domain.StockBalance
+	for rows.Next() {
+		var b domain.StockBalance
+		if err := rows.Scan(&b.VariantID, &b.WarehouseID, &b.CurrentStock, &b.UpdatedAt); err != nil {
+			return nil, err
+		}
+		balances = append(balances, b)
+	}
+	return balances, rows.Err()
+}
+
+func (r *pgxInventoryRepository) GetDocumentWithLines(ctx context.Context, docID uuid.UUID) (*domain.MovementDocument, []domain.MovementLine, error) {
+	var doc domain.MovementDocument
+	var docType string
+	var reasonID *uuid.UUID
+	var entryDate *time.Time
+	var reversalOfID *uuid.UUID
+
+	err := r.pool.QueryRow(ctx, `
+		SELECT md.id, md.warehouse_id, md.document_type, md.reason_id, md.entry_date, COALESCE(md.supplier, ''),
+		       COALESCE(md.reference_text, ''), COALESCE(md.observations, ''), md.reversal_of_id, md.user_id, md.created_at,
+		       EXISTS (SELECT 1 FROM movement_documents rev WHERE rev.reversal_of_id = md.id) AS is_reversed
+		FROM movement_documents md
+		WHERE md.id = $1
+	`, docID).Scan(
+		&doc.ID,
+		&doc.WarehouseID,
+		&docType,
+		&reasonID,
+		&entryDate,
+		&doc.Supplier,
+		&doc.ReferenceText,
+		&doc.Observations,
+		&reversalOfID,
+		&doc.UserID,
+		&doc.CreatedAt,
+		&doc.IsReversed,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil, apperrors.New(apperrors.CodeNotFound)
+		}
+		return nil, nil, err
+	}
+	doc.DocumentType = domain.MovementType(docType)
+	doc.ReasonID = reasonID
+	doc.EntryDate = entryDate
+	doc.ReversalOfID = reversalOfID
+
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, document_id, variant_id, warehouse_id, quantity_delta, reverses_line_id, is_unstocked_exit, created_at
+		FROM movement_lines
+		WHERE document_id = $1
+		ORDER BY seq ASC
+	`, docID)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+
+	var lines []domain.MovementLine
+	for rows.Next() {
+		var l domain.MovementLine
+		if err := rows.Scan(
+			&l.ID,
+			&l.DocumentID,
+			&l.VariantID,
+			&l.WarehouseID,
+			&l.QuantityDelta,
+			&l.ReversesLineID,
+			&l.IsUnstockedExit,
+			&l.CreatedAt,
+		); err != nil {
+			return nil, nil, err
+		}
+		lines = append(lines, l)
+	}
+	return &doc, lines, rows.Err()
+}
+
+func (r *pgxInventoryRepository) GetKardex(ctx context.Context, filter domain.KardexFilter) ([]domain.KardexEntry, error) {
+	query := `
+		SELECT 
+			ml.seq,
+			ml.document_id,
+			md.document_type,
+			COALESCE(mr.applies_to, md.document_type) AS movement_type,
+			COALESCE(mr.code, '') AS reason_code,
+			ml.quantity_delta,
+			SUM(ml.quantity_delta) OVER (PARTITION BY ml.warehouse_id, ml.variant_id ORDER BY ml.seq ASC)::int AS resulting_stock,
+			COALESCE(md.reference_text, '') AS reference_text,
+			COALESCE(md.observations, '') AS observations,
+			ml.created_at
+		FROM movement_lines ml
+		JOIN movement_documents md ON md.id = ml.document_id
+		LEFT JOIN movement_reasons mr ON mr.id = md.reason_id
+		WHERE ml.warehouse_id = $1 AND ml.variant_id = $2
+	`
+	args := []any{filter.WarehouseID, filter.VariantID}
+	argIdx := 3
+
+	if filter.StartDate != nil {
+		query += fmt.Sprintf(" AND ml.created_at >= $%d", argIdx)
+		args = append(args, *filter.StartDate)
+		argIdx++
+	}
+	if filter.EndDate != nil {
+		query += fmt.Sprintf(" AND ml.created_at <= $%d", argIdx)
+		args = append(args, *filter.EndDate)
+		argIdx++
+	}
+	if filter.AfterSeq != nil && *filter.AfterSeq > 0 {
+		query += fmt.Sprintf(" AND ml.seq > $%d", argIdx)
+		args = append(args, *filter.AfterSeq)
+		argIdx++
+	}
+
+	query += " ORDER BY ml.seq ASC"
+
+	if filter.Limit > 0 {
+		query += fmt.Sprintf(" LIMIT $%d", argIdx)
+		args = append(args, filter.Limit)
+		argIdx++
+	}
+	if filter.Offset > 0 {
+		query += fmt.Sprintf(" OFFSET $%d", argIdx)
+		args = append(args, filter.Offset)
+		argIdx++
+	}
+
+	rows, err := r.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var entries []domain.KardexEntry
+	for rows.Next() {
+		var e domain.KardexEntry
+		if err := rows.Scan(
+			&e.Seq,
+			&e.DocumentID,
+			&e.DocumentType,
+			&e.MovementType,
+			&e.ReasonCode,
+			&e.QuantityDelta,
+			&e.ResultingStock,
+			&e.ReferenceText,
+			&e.Observations,
+			&e.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		entries = append(entries, e)
+	}
+	return entries, rows.Err()
+}
+
+func (r *pgxInventoryRepository) ListAdjustments(ctx context.Context, warehouseIDs []uuid.UUID, limit, offset int) ([]domain.AdjustmentSummary, error) {
+	if warehouseIDs != nil && len(warehouseIDs) == 0 {
+		return []domain.AdjustmentSummary{}, nil
+	}
+
+	query := `
+		SELECT 
+			md.id,
+			md.warehouse_id,
+			md.user_id,
+			COALESCE(mr.code, '') AS reason_code,
+			COALESCE(mr.name, '') AS reason_name,
+			COALESCE(md.observations, '') AS observations,
+			md.created_at
+		FROM movement_documents md
+		LEFT JOIN movement_reasons mr ON mr.id = md.reason_id
+		WHERE md.document_type = 'ajuste'
+	`
+	args := []any{}
+	argIdx := 1
+	if warehouseIDs != nil {
+		query += fmt.Sprintf(" AND md.warehouse_id = ANY($%d)", argIdx)
+		args = append(args, warehouseIDs)
+		argIdx++
+	}
+
+	query += " ORDER BY md.created_at DESC"
+
+	if limit > 0 {
+		query += fmt.Sprintf(" LIMIT $%d", argIdx)
+		args = append(args, limit)
+		argIdx++
+	} else {
+		query += fmt.Sprintf(" LIMIT $%d", argIdx)
+		args = append(args, 100)
+		argIdx++
+	}
+
+	if offset > 0 {
+		query += fmt.Sprintf(" OFFSET $%d", argIdx)
+		args = append(args, offset)
+		argIdx++
+	}
+
+	rows, err := r.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var adjustments []domain.AdjustmentSummary
+	var docIDs []uuid.UUID
+	docMap := make(map[uuid.UUID]int)
+
+	for rows.Next() {
+		var a domain.AdjustmentSummary
+		if err := rows.Scan(
+			&a.DocumentID,
+			&a.WarehouseID,
+			&a.CreatedBy,
+			&a.ReasonCode,
+			&a.ReasonName,
+			&a.Observations,
+			&a.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		a.Lines = []domain.AdjustmentLineSummary{}
+		docMap[a.DocumentID] = len(adjustments)
+		adjustments = append(adjustments, a)
+		docIDs = append(docIDs, a.DocumentID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	if len(docIDs) == 0 {
+		return []domain.AdjustmentSummary{}, nil
+	}
+
+	lineRows, err := r.pool.Query(ctx, `
+		SELECT 
+			ml.id,
+			ml.document_id,
+			ml.variant_id,
+			ml.quantity_delta,
+			ml.seq
+		FROM movement_lines ml
+		WHERE ml.document_id = ANY($1)
+		ORDER BY ml.seq ASC
+	`, docIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer lineRows.Close()
+
+	for lineRows.Next() {
+		var docID uuid.UUID
+		var line domain.AdjustmentLineSummary
+		if err := lineRows.Scan(
+			&line.ID,
+			&docID,
+			&line.VariantID,
+			&line.QuantityDelta,
+			&line.Seq,
+		); err != nil {
+			return nil, err
+		}
+		if idx, ok := docMap[docID]; ok {
+			adjustments[idx].Lines = append(adjustments[idx].Lines, line)
+		}
+	}
+
+	return adjustments, lineRows.Err()
+}
+
+func (r *pgxInventoryRepository) ExecuteReconciliation(ctx context.Context) ([]usecases.ReconciliationDiscrepancy, error) {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{
+		IsoLevel:   pgx.RepeatableRead,
+		AccessMode: pgx.ReadOnly,
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	rows, err := tx.Query(ctx, `
+		SELECT
+			sb.variant_id,
+			sb.warehouse_id,
+			sb.current_stock,
+			COALESCE(SUM(ml.quantity_delta), 0)::int AS calculated_stock,
+			(sb.current_stock - COALESCE(SUM(ml.quantity_delta), 0))::int AS difference
+		FROM stock_balances sb
+		LEFT JOIN movement_lines ml 
+		       ON sb.variant_id = ml.variant_id AND sb.warehouse_id = ml.warehouse_id
+		GROUP BY sb.variant_id, sb.warehouse_id, sb.current_stock
+		HAVING sb.current_stock != COALESCE(SUM(ml.quantity_delta), 0)
+		ORDER BY sb.warehouse_id ASC, sb.variant_id ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var discrepancies []usecases.ReconciliationDiscrepancy
+	for rows.Next() {
+		var d usecases.ReconciliationDiscrepancy
+		if err := rows.Scan(&d.VariantID, &d.WarehouseID, &d.CurrentStock, &d.CalculatedStock, &d.Difference); err != nil {
+			return nil, err
+		}
+		discrepancies = append(discrepancies, d)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return discrepancies, tx.Commit(ctx)
+}
+
+func (r *pgxInventoryRepository) CreateReconciliationAlert(ctx context.Context, warehouseID uuid.UUID, dedupKey string, payload []byte) error {
+	_, err := r.pool.Exec(ctx, `
+		INSERT INTO alerts (alert_type, dedup_key, severity, payload)
+		VALUES ('reconciliation_discrepancy', $1, 'critical', $2)
+		ON CONFLICT (dedup_key) WHERE resolved_at IS NULL AND dedup_key IS NOT NULL DO NOTHING
+	`, dedupKey, payload)
+	if err != nil {
+		return err
+	}
+
+	_, err = r.pool.Exec(ctx, `
+		INSERT INTO outbox_events (event_type, dedup_key, payload, status)
+		VALUES ('inventory.reconciliation_discrepancy', $1, $2, 'pending')
+		ON CONFLICT (dedup_key) WHERE status = 'pending' AND dedup_key IS NOT NULL DO NOTHING
+	`, dedupKey, payload)
+	return err
+}
+
 func (r *pgxInventoryRepository) ExecuteTransaction(ctx context.Context, fn func(txRepo usecases.InventoryTxRepository) error) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -143,19 +508,20 @@ type pgxInventoryTxRepository struct {
 	tx pgx.Tx
 }
 
-func (t *pgxInventoryTxRepository) ReserveIdempotency(ctx context.Context, userID uuid.UUID, endpoint, key, requestHash string) (*usecases.IdempotencyRecord, error) {
+func (t *pgxInventoryTxRepository) ReserveIdempotency(ctx context.Context, userID uuid.UUID, endpoint, key, requestHash string) (*usecases.IdempotencyRecord, bool, error) {
 	var rec usecases.IdempotencyRecord
+	var isNew bool
 	err := t.tx.QueryRow(ctx, `
 		INSERT INTO idempotency_keys (user_id, endpoint, key, request_hash, response_status, response_body, expires_at)
 		VALUES ($1, $2, $3, $4, 0, '{}'::jsonb, now() + interval '24 hours')
 		ON CONFLICT (user_id, endpoint, key) DO UPDATE
 		SET key = EXCLUDED.key
-		RETURNING response_status, response_body, request_hash
-	`, userID, endpoint, key, requestHash).Scan(&rec.ResponseStatus, &rec.ResponseBody, &rec.RequestHash)
+		RETURNING (xmax = 0) AS is_new, response_status, response_body, request_hash
+	`, userID, endpoint, key, requestHash).Scan(&isNew, &rec.ResponseStatus, &rec.ResponseBody, &rec.RequestHash)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return &rec, nil
+	return &rec, isNew, nil
 }
 
 func (t *pgxInventoryTxRepository) SaveIdempotency(ctx context.Context, userID uuid.UUID, endpoint, key string, status int, body []byte) error {
@@ -165,6 +531,17 @@ func (t *pgxInventoryTxRepository) SaveIdempotency(ctx context.Context, userID u
 		WHERE user_id = $3 AND endpoint = $4 AND key = $5
 	`, status, body, userID, endpoint, key)
 	return err
+}
+
+func (t *pgxInventoryTxRepository) GetWarehouseAllowNegative(ctx context.Context, warehouseID uuid.UUID) (bool, error) {
+	var allowNegative bool
+	err := t.tx.QueryRow(ctx, `
+		SELECT allow_negative_stock FROM warehouses WHERE id = $1
+	`, warehouseID).Scan(&allowNegative)
+	if err != nil {
+		return false, err
+	}
+	return allowNegative, nil
 }
 
 func (t *pgxInventoryTxRepository) EnsureStockBalanceRows(ctx context.Context, keys []domain.StockKey) error {
@@ -204,17 +581,17 @@ func (t *pgxInventoryTxRepository) LockStockBalances(ctx context.Context, keys [
 	return balances, nil
 }
 
-func (t *pgxInventoryTxRepository) UpdateStockBalance(ctx context.Context, variantID, warehouseID uuid.UUID, newStock int, updatedAt time.Time) error {
+func (t *pgxInventoryTxRepository) UpdateStockBalanceByDelta(ctx context.Context, variantID, warehouseID uuid.UUID, delta int, updatedAt time.Time) error {
 	tag, err := t.tx.Exec(ctx, `
 		UPDATE stock_balances sb
-		SET current_stock = $1,
+		SET current_stock = sb.current_stock + $1,
 		    updated_at = $2
 		FROM warehouses w
 		WHERE sb.warehouse_id = w.id
 		  AND sb.variant_id = $3
 		  AND sb.warehouse_id = $4
-		  AND (w.allow_negative_stock OR $1 >= 0 OR $1 >= sb.current_stock)
-	`, newStock, updatedAt, variantID, warehouseID)
+		  AND (w.allow_negative_stock OR sb.current_stock + $1 >= 0 OR $1 >= 0)
+	`, delta, updatedAt, variantID, warehouseID)
 	if err != nil {
 		return err
 	}
@@ -279,7 +656,19 @@ func (t *pgxInventoryTxRepository) CreateMovementDocument(ctx context.Context, d
 		doc.UserID,
 		doc.CreatedAt,
 	)
-	return err
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			if pgErr.ConstraintName == "movement_documents_reversal_of_id_key" || doc.ReversalOfID != nil {
+				return apperrors.NewWithMessage(apperrors.CodeConflict, "el documento ya fue revertido previamente")
+			}
+		}
+		if errors.As(err, &pgErr) && pgErr.Code == "22001" {
+			return apperrors.NewWithMessage(apperrors.CodeInvalidInput, "texto excede longitud máxima permitida en base de datos")
+		}
+		return err
+	}
+	return nil
 }
 
 func (t *pgxInventoryTxRepository) CreateMovementLines(ctx context.Context, lines []domain.MovementLine) error {

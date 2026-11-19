@@ -55,6 +55,7 @@ type AttributeDefinition struct {
 	DataType      DataType        `json:"data_type"`
 	IsRequired    bool            `json:"is_required"`
 	Options       json.RawMessage `json:"options"`
+	Unit          *string         `json:"unit,omitempty"`
 	CanonicalUnit *string         `json:"canonical_unit,omitempty"`
 	DisplayOrder  int             `json:"display_order"`
 	CreatedAt     time.Time       `json:"created_at"`
@@ -92,7 +93,6 @@ type Variant struct {
 	ID            uuid.UUID       `json:"id"`
 	ProductID     uuid.UUID       `json:"product_id"`
 	ProductTypeID string          `json:"product_type_id"`
-	SKU           string          `json:"sku"`
 	Attributes    map[string]any  `json:"attributes"`
 	CanonicalKey  string          `json:"canonical_key"`
 	IsActive      bool            `json:"is_active"`

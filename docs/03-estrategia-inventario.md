@@ -276,7 +276,7 @@ FROM idempotency_keys
 WHERE user_id = $1 AND operation = $2 AND key = $3;
 ```
 
-  - Si existe y el `request_hash` coincide → replay: se devuelve `response_status` y `response_body`, con `Idempotent-Replayed: true`. No se ejecuta nada más.
+  - Si existe y el `request_hash` coincide → replay: se devuelve `response_status` (ej. `201 Created` para mutaciones) y `response_body`, con la cabecera unificada `X-Idempotent-Replay: true`. No se ejecuta nada más.
   - Si existe y el `request_hash` es distinto → `409 idempotency_key_reused`.
   - Si no existe, se ejecuta la operación.
 - Antes del commit, se inserta la fila con la respuesta ya calculada:
@@ -352,6 +352,19 @@ Al procesar un documento con múltiples líneas, el caso de uso y el dominio eje
    - **Justificación en Fase 4:** En movimientos unitarios locales (ingreso, salida, ajuste, apertura), registrar líneas compensatorias que culminan en un delta cero carece de sentido operativo. Procesarlas bloquearía inútilmente la fila de `stock_balances` (`SELECT ... FOR UPDATE`), saturaría la concurrencia y sembraría líneas en el kardex sin efecto real sobre el inventario.
    - **Revisión en Fase 5 (Transferencias y Cortes):** En la Fase 5 se introducen movimientos entre sedes y transformaciones físicas. Dado que la consolidación particiona estrictamente por `(variant_id, warehouse_id)`, las transferencias inter-sede no se ven afectadas: la sede origen consolida a `-X` y la sede destino consolida a `+X` (dos claves físicas distintas). Para los cortes dentro de la misma sede (donde una plancha/variante original sale con `-1` y varias piezas/variantes resultantes ingresan con `+k`), cada variante tiene su propio `variant_id` y por ende ninguna consolida a cero. En la Fase 5 se revisará si algún proceso de reclasificación o conversión intra-variante excepcional justifica flexibilizar esta regla.
 3. **Orden canónico anti-deadlock:** Retorna las claves `StockKey` ordenadas lexicográficamente por sus bytes binarios (`bytes.Compare(v1[:], v2[:])`), garantizando un orden idéntico al `ORDER BY variant_id ASC, warehouse_id ASC` de PostgreSQL.
+
+### 2.6.2 Validación de observación de salida sin stock bajo lock
+
+Validar la observación obligatoria de salida sin stock antes de adquirir los locks deterministas (`FOR UPDATE`) sobre las variantes afectadas introduciría una condición de carrera crítica (race condition) en entornos concurrentes.
+
+**Escenario de contención concurrente:**
+Si dos salidas simultáneas de 10 unidades sobre una variante con saldo disponible 15 se procesaran validando la observación previamente fuera de la transacción o antes del lock:
+1. Ambas transacciones leerían concurrentemente el saldo desactualizado (15 > 10) y asumirían de forma desincronizada que ninguna de las dos requiere observación.
+2. Al serializarse secuencialmente en el commit, la primera consumiría 10 unidades (dejando saldo 5).
+3. La segunda transacción aplicaría sus 10 unidades, profundizando el saldo a -5 (en descubierto) en una sede con `allow_negative_stock = true`, pero **sin haber exigido ni registrado la observación obligatoria**, violando la regla de negocio y de auditoría.
+
+**Garantía arquitectónica bajo lock:**
+Por lo tanto, la comprobación de si una salida deja el saldo en negativo (`IsUnstockedExit`) y la consiguiente exigencia de la observación se evalúan estrictamente dentro de la transacción, una vez adquirido el lock `FOR UPDATE` en orden canónico determinista sobre el `current_stock` real de la base de datos. Si el saldo consolidado resultante cae en negativo y la petición carece de observación, el caso de uso aborta inmediatamente con `ROLLBACK`, asegurando atomicidad estricta y evitando cualquier inconsistencia transaccional.
 
 
 Casos especiales:
@@ -821,7 +834,7 @@ La UI muestra variante, sede, cantidad negativa, días en negativo y último mov
 
 **Escenario:** dos requests idénticos con la misma `Idempotency-Key`.
 
-**Resultado esperado:** uno ejecuta y crea el documento; el otro hace replay con el mismo cuerpo y `Idempotent-Replayed: true`; hay un solo documento; la conciliación es correcta.
+**Resultado esperado:** uno ejecuta y crea el documento; el otro hace replay con el mismo cuerpo, status 201 y `X-Idempotent-Replay: true`; hay un solo documento; la conciliación es correcta.
 
 **Prueba:** `TestConcurrentIdempotentRequests`; dos goroutines con la misma clave y payload; verificar un solo `movement_documents`; mismo `document_id`; mismo estado HTTP; repetir con payload distinto y verificar `409 idempotency_key_reused`.
 
@@ -998,7 +1011,7 @@ Se ejecuta como una sola sentencia para ver un snapshot consistente. Si se separ
 
 ### 7.3 Replay de idempotencia
 
-No es un error. Se devuelve el mismo estado y cuerpo guardados, con `Idempotent-Replayed: true`. La UI puede mostrar “Operación ya registrada” en lugar de un error y refrescar el documento.
+No es un error. Se devuelve el mismo estado (201 Created para mutaciones) y cuerpo guardados, con la cabecera unificada `X-Idempotent-Replay: true`. La UI puede mostrar “Operación ya registrada” en lugar de un error y refrescar el documento.
 
 ### 7.4 Cómo se reporta en el frontend
 
@@ -1028,7 +1041,7 @@ No es un error. Se devuelve el mismo estado y cuerpo guardados, con `Idempotent-
 - Prueba de que Dueño/Administrativo completan un costo una sola vez desde `NULL`, que el segundo intento devuelve `cost_already_completed` y que la auditoría guarda antes/después.
 - Prueba de que un ajuste de costo inserta una fila append-only, no modifica `movement_lines.unit_cost`, no cambia stock y queda auditado.
 - Prueba de que un Encargado que envía `unit_cost` recibe `unit_cost_not_allowed` y no se crea el ingreso.
-- Prueba de replay: misma clave y payload → mismo cuerpo, `Idempotent-Replayed: true`; misma clave y distinto payload → 409.
+- Prueba de replay: misma clave y payload → mismo cuerpo, status 201 y `X-Idempotent-Replay: true`; misma clave y distinto payload → 409.
 - Prueba de que un error de dominio no deja documentos, saldos, alertas, auditoría ni outbox.
 
 ---

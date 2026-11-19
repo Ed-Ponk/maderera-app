@@ -69,11 +69,11 @@ Cada decisión de la Sección 1 e invariante de la Sección 2 del `PLAN_FASES.md
 
 | Ref. PLAN | Regla / Invariante de Negocio | Nombre de la Prueba Automatizada | Archivo de Prueba |
 | --- | --- | --- | --- |
-| **Sec 1.1** | Medidas nominales en pulgadas y largo en pies | `TestBoardFoot_NominalDimensionsConversion` | `backend/internal/catalog/domain/measurement_test.go` |
-| **Sec 1.2** | Pie tablar por pieza: `(E" × A" × L') / 12` | `TestBoardFoot_CalculationFormulaExact` | `backend/internal/catalog/domain/measurement_test.go` |
-| **Sec 1.3** | m³ derivado: `pie tablar / 423.776` en constante única | `TestCubicMeters_ConversionConstant` | `backend/internal/catalog/domain/measurement_test.go` |
+| **Sec 1.1** | Medidas nominales en pulgadas y largo en pies | `TestMeasurement_CalculateBoardFeet_Precision` | `backend/internal/catalog/domain/measurement_test.go` |
+| **Sec 1.2** | Pie tablar por pieza: `(E" × A" × L') / 12` | `TestMeasurement_CalculateBoardFeet_Precision` | `backend/internal/catalog/domain/measurement_test.go` |
+| **Sec 1.3** | m³ derivado: `pie tablar / 423.776` en constante única | `TestMeasurement_BidirectionalConversion_Exactness` | `backend/internal/catalog/domain/measurement_test.go` |
 | **Sec 1.4** | Precisión con `numeric`, stock en enteros, volumen derivado | `TestVariantStock_IntegerPiecesAndDerivedVolume` | `backend/internal/inventory/domain/stock_balance_test.go` |
-| **Sec 1.5** | Precios en soles por pie tablar, m³ derivado e historial | `TestVariantPrice_HistoryAndDerivedCubicPrice` | `backend/internal/catalog/domain/price_test.go` |
+| **Sec 1.5** | Precios en soles por pie tablar, m³ derivado e historial | `TestMeasurement_PricingEquivalence_WithoutPerM3Price` / `TestCatalog_PriceHistory_PostgresClock_AndAtomicAudit` | `backend/internal/catalog/domain/measurement_test.go` / `backend/tests/integration/catalog/price_history_test.go` |
 | **Sec 1.6** | Encargado no digita ni ve costos; Dueño completa una sola vez | `TestCost_WarehouseKeeperPending_OwnerCompletesOnce` | `backend/tests/integration/inventory/cost_completion_test.go` |
 | **Sec 1.6b**| Confidencialidad: API no devuelve `unit_cost` a Ventas/Encargado | `TestCost_VisibilityOmittedForSalesAndWarehouseKeeper` | `backend/tests/integration/inventory/cost_visibility_test.go` |
 | **Sec 1.7** | Stock por variante y sede, sin lotes como unidad de stock | `TestStock_PartitionedByWarehouseAndVariantOnly` | `backend/tests/integration/inventory/stock_balance_test.go` |
@@ -94,9 +94,10 @@ Cada decisión de la Sección 1 e invariante de la Sección 2 del `PLAN_FASES.md
 | **Inv 2.4** | Corrección de costo registrada como ajuste append-only | `TestInvariant_CostCorrectionAppendedAsAuditAdjustment` | `backend/tests/integration/inventory/cost_adjustment_test.go` |
 | **Inv 2.5** | Saldo nunca < 0 si allow_negative es false | `TestInvariant_BalanceNeverBelowZero` | `backend/tests/integration/inventory/exit_concurrency_test.go` |
 | **Inv 2.6** | Sede nueva se crea con un INSERT, sin cambios de código | `TestInvariant_AddNewWarehouse_DynamicExecution` | `backend/tests/integration/warehouses/new_warehouse_test.go` |
-| **Inv 2.7** | Clave canónica única generada desde atributos dinámicos | `TestInvariant_CanonicalKeyUnique_NoDuplicateVariants` | `backend/internal/catalog/domain/canonical_key_test.go` |
+| **Inv 2.7** | Clave canónica única generada desde atributos dinámicos | `TestCanonicalKey_TablonRealExample` | `backend/internal/catalog/domain/canonical_key_test.go` |
 | **Inv 2.8** | Idempotencia en operaciones críticas (doble toque) | `TestInvariant_IdempotencyKey_PreventsDuplicateMovement` | `backend/tests/integration/inventory/idempotency_test.go` |
 | **Inv 2.9** | Conciliación matemática: Saldo = Suma de movimientos | `TestInvariant_Reconciliation_BalanceMatchesSum` | `backend/tests/integration/inventory/reconciliation_test.go` |
+| **Inv 2.10**| Extensibilidad de catálogo: tipo de producto nuevo sin migraciones (Listonería) | `TestCatalog_Extensibility_NewProductTypePurelyWithData_AndRejectDuplicates` | `backend/tests/integration/catalog/extensibility_test.go` |
 
 ---
 
@@ -193,7 +194,7 @@ Ubicación: `backend/internal/catalog/domain/measurement_test.go`.
 
 ## 5. Pruebas de Fecha, Hora y Zona Horaria (`America/Lima`)
 
-Ubicación: `backend/internal/platform/clock/clock_test.go` y `backend/tests/integration/inventory/timezone_test.go`.
+Ubicación: `backend/platform/clock/clock_test.go` y `backend/tests/integration/inventory/timezone_test.go`.
 
 ### 5.1 Desfase UTC vs. Hora Peruana (UTC-5)
 PostgreSQL almacena todas las marcas de tiempo en formato `timestamptz` en UTC. Sin embargo, los reportes diarios de almacén y el kardex operan según la jornada de Piura y Talara (`America/Lima`).
@@ -443,3 +444,32 @@ Para comenzar a operar en la sede principal de Paita y validar la adopción en p
   4. Salidas por venta y consumo interno con referencia libre.
   5. Consulta de stock en tiempo real y kardex para auditoría.
 - *Las transferencias entre sedes (Fase 5) pueden continuar su desarrollo mientras Paita ya opera su inventario local de forma productiva.*
+
+---
+
+## 14. Ejecución de Pruebas en Entorno Estándar (Sin BypassSandbox)
+
+Para ejecutar la suite de pruebas unitarias y de integración sin requerir permisos elevados ni `BypassSandbox`, el entorno de ejecución debe cumplir con los siguientes requisitos estándar:
+
+### 14.1 Requisitos del Entorno
+1. **Binario de Go en PATH del Sandbox:**
+   - La herramienta `go` debe estar en el `PATH` estándar del sistema (`/usr/local/go/bin` o `/usr/bin/go`).
+   - Si se utiliza una instalación en `/home/linuxbrew/.linuxbrew/bin/go`, debe crearse un enlace simbólico en `/usr/local/bin/go` o incluirse en `/etc/environment` para que las sesiones sin privilegios lo resuelvan automáticamente.
+2. **Acceso al Socket de Docker para Testcontainers:**
+   - `testcontainers-go` se comunica con el daemon de Docker a través de `/var/run/docker.sock`.
+   - El socket `/var/run/docker.sock` debe estar montado en el sandbox o accesible para el usuario del proceso (grupo `docker` asignado), permitiendo la creación de contenedores efímeros de PostgreSQL 16 sin acceso a la red externa.
+   - La variable de entorno `TESTCONTAINERS_RYUK_DISABLED=false` (o `true` si el recolector de contenedores Ryuk no es requerido) puede configurarse según las políticas del host.
+
+### 14.2 Comandos de Ejecución
+
+```bash
+# 1. Pruebas unitarias de dominio puro (sin I/O, sin Docker, ejecución instantánea):
+go test -v ./internal/inventory/domain/... ./internal/catalog/domain/...
+
+# 2. Pruebas de integración completas (con Testcontainers PostgreSQL 16 local):
+go test -v ./tests/integration/inventory/...
+
+# 3. Pruebas de concurrencia y detección de data races:
+go test -v -race -count=50 ./tests/integration/inventory/ -run "TestInventory_Concurrency_TwoSimultaneousReversals_Barrier"
+```
+

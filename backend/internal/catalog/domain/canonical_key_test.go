@@ -122,3 +122,64 @@ func TestCanonicalKey_RejectsMissingRequiredOrInvalidEnum(t *testing.T) {
 		t.Error("debe rechazar opción de enum no permitida 'primera'")
 	}
 }
+
+func TestCanonicalKey_UnitConversionToCanonical(t *testing.T) {
+	unitMM := "mm"
+	unitIn := "in"
+	unitFt := "ft"
+	unitM := "m"
+	unitCM := "cm"
+
+	defs := []domain.AttributeDefinition{
+		{
+			AttributeCode: "espesor",
+			Name:          "Espesor",
+			DataType:      domain.DataTypeNumber,
+			IsRequired:    true,
+			Unit:          &unitMM,
+			CanonicalUnit: &unitIn,
+		},
+		{
+			AttributeCode: "largo",
+			Name:          "Largo",
+			DataType:      domain.DataTypeNumber,
+			IsRequired:    true,
+			Unit:          &unitIn,
+			CanonicalUnit: &unitFt,
+		},
+		{
+			AttributeCode: "ancho",
+			Name:          "Ancho",
+			DataType:      domain.DataTypeNumber,
+			IsRequired:    true,
+			Unit:          &unitCM,
+			CanonicalUnit: &unitM,
+		},
+	}
+
+	attrs := map[string]any{
+		"espesor": "50.8", // 50.8 mm -> 2 in
+		"largo":   "24",   // 24 in -> 2 ft
+		"ancho":   "150",  // 150 cm -> 1.5 m
+	}
+
+	key, norm, err := domain.BuildCanonicalKey(attrs, defs)
+	if err != nil {
+		t.Fatalf("error inesperado en BuildCanonicalKey con conversión de unidad: %v", err)
+	}
+
+	if norm["espesor"] != "2" {
+		t.Errorf("conversión 50.8 mm -> in esperada '2', obtenida '%s'", norm["espesor"])
+	}
+	if norm["largo"] != "2" {
+		t.Errorf("conversión 24 in -> ft esperada '2', obtenida '%s'", norm["largo"])
+	}
+	if norm["ancho"] != "1.5" {
+		t.Errorf("conversión 150 cm -> m esperada '1.5', obtenida '%s'", norm["ancho"])
+	}
+
+	expectedKey := `{"ancho":"1.5","espesor":"2","largo":"2"}`
+	if key != expectedKey {
+		t.Errorf("clave canónica esperada '%s', obtenida '%s'", expectedKey, key)
+	}
+}

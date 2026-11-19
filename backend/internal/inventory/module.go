@@ -1,0 +1,112 @@
+package inventory
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"maderera/backend/internal/inventory/handlers"
+	"maderera/backend/internal/inventory/repositories"
+	"maderera/backend/internal/inventory/usecases"
+	"maderera/backend/platform/clock"
+	"maderera/backend/platform/config"
+	"maderera/backend/platform/httpx/middleware"
+)
+
+type Module struct {
+	Handler *handlers.InventoryHandler
+	Repo    usecases.InventoryRepository
+	Config  *config.Config
+}
+
+func New(pool *pgxpool.Pool, cfg *config.Config, clk clock.Clock) *Module {
+	if clk == nil {
+		clk = clock.NewRealClock()
+	}
+	repo := repositories.NewPGXInventoryRepository(pool)
+
+	ingressUC := usecases.NewRegisterIngressUseCase(repo, clk)
+	exitUC := usecases.NewRegisterExitUseCase(repo, clk)
+	adjustUC := usecases.NewRegisterAdjustmentUseCase(repo, clk)
+	reversalUC := usecases.NewRegisterReversalUseCase(repo, clk)
+	reconcileJob := usecases.NewReconciliationJob(repo)
+	getStockUC := usecases.NewGetWarehouseStockUseCase(repo)
+	getConsolidatedStockUC := usecases.NewGetConsolidatedStockUseCase(repo)
+	getKardexUC := usecases.NewGetKardexUseCase(repo)
+	listAdjustmentsUC := usecases.NewListAdjustmentsUseCase(repo)
+
+	handler := handlers.NewInventoryHandler(
+		ingressUC,
+		exitUC,
+		adjustUC,
+		reversalUC,
+		reconcileJob,
+		getStockUC,
+		getConsolidatedStockUC,
+		getKardexUC,
+		listAdjustmentsUC,
+	)
+
+	return &Module{
+		Handler: handler,
+		Repo:    repo,
+		Config:  cfg,
+	}
+}
+
+func (m *Module) RegisterRoutes(r chi.Router, authMW, pwdMW func(http.Handler) http.Handler) {
+	// Permisos por rol para ingreso: Dueño, Administrativo, Encargado de Almacén.
+	// Ventas queda explícitamente bloqueado para ingresos.
+	canIngressMW := middleware.RequireRole("dueño", "administrativo", "encargado_almacen")
+
+	// Permisos por rol para salida: Dueño, Administrativo, Ventas, Encargado de Almacén.
+	canExitMW := middleware.RequireRole("dueño", "administrativo", "ventas", "encargado_almacen")
+
+	// Permisos por rol para ajuste y reversión: Dueño, Administrativo, Encargado de Almacén.
+	canAdjustAndReversalMW := middleware.RequireRole("dueño", "administrativo", "encargado_almacen")
+
+	// Permisos para conciliación manual: Dueño, Administrativo
+	canReconcileMW := middleware.RequireRole("dueño", "administrativo")
+
+	r.Route("/api/v1/inventory", func(invRouter chi.Router) {
+		invRouter.Use(authMW)
+		invRouter.Use(pwdMW)
+
+		// Consultas generales (Stock y Kardex) accesibles para los 4 roles (validadas por sede)
+		invRouter.Get("/stock", m.Handler.GetStock)
+		invRouter.Get("/stock/consolidated", m.Handler.GetConsolidatedStock)
+		invRouter.Get("/kardex", m.Handler.GetKardex)
+
+		// Registro de Ingreso
+		invRouter.Group(func(ingressRouter chi.Router) {
+			ingressRouter.Use(canIngressMW)
+			ingressRouter.Post("/ingress", m.Handler.RegisterIngress)
+		})
+
+		// Registro de Salida
+		invRouter.Group(func(exitRouter chi.Router) {
+			exitRouter.Use(canExitMW)
+			exitRouter.Post("/exit", m.Handler.RegisterExit)
+		})
+
+		// Registro y Consulta de Ajuste
+		invRouter.Group(func(adjRouter chi.Router) {
+			adjRouter.Use(canAdjustAndReversalMW)
+			adjRouter.Post("/adjust", m.Handler.RegisterAdjustment)
+			adjRouter.Get("/adjustments", m.Handler.ListAdjustments)
+		})
+
+		// Registro de Reversión
+		invRouter.Group(func(revRouter chi.Router) {
+			revRouter.Use(canAdjustAndReversalMW)
+			revRouter.Post("/reversals", m.Handler.RegisterReversal)
+		})
+
+		// Ejecución de Conciliación
+		invRouter.Group(func(recRouter chi.Router) {
+			recRouter.Use(canReconcileMW)
+			recRouter.Post("/reconciliation", m.Handler.RunReconciliation)
+		})
+	})
+}

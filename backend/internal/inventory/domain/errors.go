@@ -31,4 +31,7 @@ var (
 	ErrNonReversionLineCannotHaveTarget  = errors.New("non-reversion line cannot reference an original line id")
 	ErrUnstockedExitRequiresObservation  = errors.New("unstocked exit requires mandatory observation")
 	ErrUnstockedExitMustBeSalida         = errors.New("unstocked exit flag can only be set on salida movements")
+	ErrSupplierTooLong                   = errors.New("supplier exceeds maximum length of 150 characters")
+	ErrReferenceTextTooLong              = errors.New("reference text exceeds maximum length of 255 characters")
+	ErrObservationTooLong                = errors.New("observation exceeds maximum length of 2000 characters")
 )

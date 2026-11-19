@@ -16,6 +16,20 @@ type IdempotencyRecord struct {
 	RequestHash    string
 }
 
+type ReconciliationDiscrepancy struct {
+	VariantID       uuid.UUID `json:"variant_id"`
+	WarehouseID     uuid.UUID `json:"warehouse_id"`
+	CurrentStock    int       `json:"current_stock"`
+	CalculatedStock int       `json:"calculated_stock"`
+	Difference      int       `json:"difference"`
+}
+
+type ReconciliationReport struct {
+	TotalDiscrepancies int
+	AlertsEmitted      int
+	Discrepancies      []ReconciliationDiscrepancy
+}
+
 // InventoryRepository define el puerto secundario (salida) de persistencia para el módulo de inventario.
 // Cumple con la arquitectura hexagonal: los casos de uso dependen exclusivamente de esta abstracción.
 type InventoryRepository interface {
@@ -25,6 +39,14 @@ type InventoryRepository interface {
 	GetReasonByCode(ctx context.Context, code string) (*domain.MovementReason, error)
 	GetReasonByID(ctx context.Context, id uuid.UUID) (*domain.MovementReason, error)
 	GetStockByWarehouse(ctx context.Context, warehouseID uuid.UUID) ([]domain.StockBalance, error)
+	GetStockForWarehouses(ctx context.Context, warehouseIDs []uuid.UUID) ([]domain.StockBalance, error)
+	GetDocumentWithLines(ctx context.Context, docID uuid.UUID) (*domain.MovementDocument, []domain.MovementLine, error)
+	GetKardex(ctx context.Context, filter domain.KardexFilter) ([]domain.KardexEntry, error)
+	ListAdjustments(ctx context.Context, warehouseIDs []uuid.UUID, limit, offset int) ([]domain.AdjustmentSummary, error)
+
+	// Conciliación de inventario (REPEATABLE READ READ ONLY)
+	ExecuteReconciliation(ctx context.Context) ([]ReconciliationDiscrepancy, error)
+	CreateReconciliationAlert(ctx context.Context, warehouseID uuid.UUID, dedupKey string, payload []byte) error
 
 	// Ejecución atómica transaccional
 	ExecuteTransaction(ctx context.Context, fn func(txRepo InventoryTxRepository) error) error
@@ -33,15 +55,19 @@ type InventoryRepository interface {
 // InventoryTxRepository expone las operaciones transaccionales para ejecutar movimientos atómicos.
 type InventoryTxRepository interface {
 	// Idempotencia dentro de la transacción de negocio (sin advisory locks globales)
-	ReserveIdempotency(ctx context.Context, userID uuid.UUID, endpoint, key, requestHash string) (*IdempotencyRecord, error)
+	// Retorna isNew = true cuando la fila fue recién insertada (xmax = 0 en PostgreSQL).
+	ReserveIdempotency(ctx context.Context, userID uuid.UUID, endpoint, key, requestHash string) (rec *IdempotencyRecord, isNew bool, err error)
 	SaveIdempotency(ctx context.Context, userID uuid.UUID, endpoint, key string, status int, body []byte) error
+
+	// Configuración de sede transaccional
+	GetWarehouseAllowNegative(ctx context.Context, warehouseID uuid.UUID) (bool, error)
 
 	// Protocolo de bloqueo en orden canónico determinista anti-deadlock
 	EnsureStockBalanceRows(ctx context.Context, keys []domain.StockKey) error
 	LockStockBalances(ctx context.Context, keys []domain.StockKey) (map[domain.StockKey]*domain.StockBalance, error)
-	UpdateStockBalance(ctx context.Context, variantID, warehouseID uuid.UUID, newStock int, updatedAt time.Time) error
+	UpdateStockBalanceByDelta(ctx context.Context, variantID, warehouseID uuid.UUID, delta int, updatedAt time.Time) error
 
-	// Stock mínimo
+	// Stock mínimo y apertura
 	GetMinStocks(ctx context.Context, warehouseID uuid.UUID, variantIDs []uuid.UUID) (map[uuid.UUID]int, error)
 
 	// Persistencia inmutable de movimientos

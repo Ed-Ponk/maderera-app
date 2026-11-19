@@ -14,6 +14,8 @@ import (
 	"maderera/backend/internal/catalog"
 	"maderera/backend/internal/health"
 	"maderera/backend/internal/identity"
+	"maderera/backend/internal/inventory"
+	"maderera/backend/platform/clock"
 	"maderera/backend/platform/config"
 	"maderera/backend/platform/db"
 	"maderera/backend/platform/httpx"
@@ -99,6 +101,9 @@ func main() {
 		pwdMW := middleware.RequirePasswordChangeCleared()
 		catalogMod := catalog.New(pool, cfg)
 		catalogMod.RegisterRoutes(server.Router, authMW, pwdMW)
+
+		inventoryMod := inventory.New(pool, cfg, clock.NewRealClock())
+		inventoryMod.RegisterRoutes(server.Router, authMW, pwdMW)
 	}
 
 	healthMod := health.New(pool)

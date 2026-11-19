@@ -20,20 +20,24 @@ CREATE TABLE IF NOT EXISTS product_types (
 -- 2. Definiciones de Atributos Dinámicos por Tipo (attribute_definitions)
 CREATE TABLE IF NOT EXISTS attribute_definitions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    product_type_id VARCHAR(64) NOT NULL REFERENCES product_types(id) ON DELETE CASCADE,
+    product_type_id VARCHAR(64) NOT NULL REFERENCES product_types(id) ON DELETE RESTRICT,
     attribute_code VARCHAR(32) NOT NULL,
     name VARCHAR(100) NOT NULL,
     data_type VARCHAR(32) NOT NULL,
     is_required BOOLEAN NOT NULL DEFAULT true,
     options JSONB NOT NULL DEFAULT '[]'::jsonb,
+    unit VARCHAR(32),
     canonical_unit VARCHAR(32),
     display_order INT NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT uq_attribute_definitions_type_code UNIQUE (product_type_id, attribute_code),
     CONSTRAINT chk_attribute_definitions_data_type CHECK (data_type IN ('texto', 'numero', 'enum')),
+    CONSTRAINT chk_attribute_definitions_unit CHECK (unit IS NULL OR data_type = 'numero'),
     CONSTRAINT chk_attribute_definitions_canonical_unit CHECK (data_type = 'numero' OR canonical_unit IS NULL),
-    CONSTRAINT chk_attribute_definitions_numeric_unit CHECK (data_type <> 'numero' OR canonical_unit IS NOT NULL),
+    CONSTRAINT chk_attribute_definitions_numeric_unit CHECK (data_type <> 'numero' OR (canonical_unit IS NOT NULL AND unit IS NOT NULL)),
+    CONSTRAINT chk_attribute_definitions_unit_allowed CHECK (unit IS NULL OR unit IN ('in', 'ft', 'mm', 'cm', 'm')),
+    CONSTRAINT chk_attribute_definitions_canonical_unit_allowed CHECK (canonical_unit IS NULL OR canonical_unit IN ('in', 'ft', 'mm', 'cm', 'm')),
     CONSTRAINT chk_attribute_definitions_enum_options CHECK (data_type <> 'enum' OR (options IS NOT NULL AND jsonb_typeof(options) = 'array'))
 );
 
@@ -60,14 +64,15 @@ CREATE TABLE IF NOT EXISTS variants (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     product_id UUID NOT NULL,
     product_type_id VARCHAR(64) NOT NULL,
-    sku VARCHAR(64) UNIQUE NOT NULL,
     attributes JSONB NOT NULL DEFAULT '{}'::jsonb,
     canonical_key TEXT NOT NULL,
     is_active BOOLEAN NOT NULL DEFAULT true,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT fk_variants_product FOREIGN KEY (product_id, product_type_id) REFERENCES products(id, product_type_id) ON DELETE RESTRICT,
-    CONSTRAINT uq_variants_type_canonical_key UNIQUE (product_type_id, canonical_key)
+    CONSTRAINT uq_variants_type_canonical_key UNIQUE (product_type_id, canonical_key),
+    CONSTRAINT chk_variants_attributes_object CHECK (jsonb_typeof(attributes) = 'object'),
+    CONSTRAINT chk_variants_canonical_key_not_empty CHECK (length(canonical_key) > 0)
 );
 
 CREATE INDEX IF NOT EXISTS idx_variants_product_id ON variants(product_id);
@@ -83,7 +88,7 @@ CREATE TABLE IF NOT EXISTS variant_prices (
     price_pen NUMERIC(12, 4) NOT NULL,
     valid_from TIMESTAMPTZ NOT NULL DEFAULT now(),
     valid_to TIMESTAMPTZ,
-    created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    created_by UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT chk_variant_prices_positive CHECK (price_pen >= 0),
     CONSTRAINT chk_variant_prices_valid_dates CHECK (valid_to IS NULL OR valid_to > valid_from),
@@ -108,24 +113,24 @@ ON CONFLICT (id) DO UPDATE SET
     price_unit = EXCLUDED.price_unit;
 
 -- Siembra idempotente de atributos para tablón
-INSERT INTO attribute_definitions (product_type_id, attribute_code, name, data_type, is_required, options, canonical_unit, display_order) VALUES
-    ('tablon', 'especie', 'Especie', 'texto', true, '[]'::jsonb, NULL, 1),
-    ('tablon', 'calidad', 'Calidad', 'enum', true, '["comercial", "selecta"]'::jsonb, NULL, 2),
-    ('tablon', 'espesor', 'Espesor', 'numero', true, '[]'::jsonb, 'in', 3),
-    ('tablon', 'ancho', 'Ancho', 'numero', true, '[]'::jsonb, 'in', 4),
-    ('tablon', 'largo', 'Largo', 'numero', true, '[]'::jsonb, 'ft', 5)
+INSERT INTO attribute_definitions (product_type_id, attribute_code, name, data_type, is_required, options, unit, canonical_unit, display_order) VALUES
+    ('tablon', 'especie', 'Especie', 'texto', true, '[]'::jsonb, NULL, NULL, 1),
+    ('tablon', 'calidad', 'Calidad', 'enum', true, '["comercial", "selecta"]'::jsonb, NULL, NULL, 2),
+    ('tablon', 'espesor', 'Espesor', 'numero', true, '[]'::jsonb, 'in', 'in', 3),
+    ('tablon', 'ancho', 'Ancho', 'numero', true, '[]'::jsonb, 'in', 'in', 4),
+    ('tablon', 'largo', 'Largo', 'numero', true, '[]'::jsonb, 'ft', 'ft', 5)
 ON CONFLICT (product_type_id, attribute_code) DO NOTHING;
 
 -- Siembra idempotente de atributos para triplay
-INSERT INTO attribute_definitions (product_type_id, attribute_code, name, data_type, is_required, options, canonical_unit, display_order) VALUES
-    ('triplay', 'tipo', 'Tipo de Tablero', 'texto', true, '[]'::jsonb, NULL, 1),
-    ('triplay', 'marca', 'Marca', 'texto', true, '[]'::jsonb, NULL, 2),
-    ('triplay', 'espesor_mm', 'Espesor (mm)', 'numero', true, '[]'::jsonb, 'mm', 3),
-    ('triplay', 'largo', 'Largo (m)', 'numero', true, '[]'::jsonb, 'm', 4),
-    ('triplay', 'ancho', 'Ancho (m)', 'numero', true, '[]'::jsonb, 'm', 5),
-    ('triplay', 'acabado', 'Acabado', 'texto', false, '[]'::jsonb, NULL, 6),
-    ('triplay', 'presentacion', 'Presentación', 'texto', false, '[]'::jsonb, NULL, 7),
-    ('triplay', 'descripcion', 'Descripción adicional', 'texto', false, '[]'::jsonb, NULL, 8)
+INSERT INTO attribute_definitions (product_type_id, attribute_code, name, data_type, is_required, options, unit, canonical_unit, display_order) VALUES
+    ('triplay', 'tipo', 'Tipo de Tablero', 'texto', true, '[]'::jsonb, NULL, NULL, 1),
+    ('triplay', 'marca', 'Marca', 'texto', true, '[]'::jsonb, NULL, NULL, 2),
+    ('triplay', 'espesor_mm', 'Espesor (mm)', 'numero', true, '[]'::jsonb, 'mm', 'mm', 3),
+    ('triplay', 'largo', 'Largo (m)', 'numero', true, '[]'::jsonb, 'm', 'm', 4),
+    ('triplay', 'ancho', 'Ancho (m)', 'numero', true, '[]'::jsonb, 'm', 'm', 5),
+    ('triplay', 'acabado', 'Acabado', 'texto', false, '[]'::jsonb, NULL, NULL, 6),
+    ('triplay', 'presentacion', 'Presentación', 'texto', false, '[]'::jsonb, NULL, NULL, 7),
+    ('triplay', 'descripcion', 'Descripción adicional', 'texto', false, '[]'::jsonb, NULL, NULL, 8)
 ON CONFLICT (product_type_id, attribute_code) DO NOTHING;
 
 -- Siembra idempotente de familias de productos base

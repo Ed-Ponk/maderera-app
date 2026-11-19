@@ -350,17 +350,16 @@ Sin soft delete: es un catálogo del sistema. Un usuario tiene **un rol** en el 
 
 | Columna | Tipo | Restricciones |
 | --- | --- | --- |
-| `id` | `uuid` | PK |
-| `code` | `text` | `NOT NULL`, `UNIQUE` (`tablon`, `triplay`, …) |
-| `name` | `text` | `NOT NULL` |
-| `measure_profile` | `text` | `NOT NULL`, `CHECK (measure_profile IN ('pie_tablar','plancha'))` |
-| `price_unit` | `text` | `NOT NULL`, `CHECK (price_unit IN ('pie_tablar','plancha','pieza','m3','m2','kg','litro'))` |
+| `id` | `varchar(64)` | PK natural (`tablon`, `triplay`, `liston`, …) |
+| `name` | `varchar(255)` | `NOT NULL` |
+| `description` | `text` | Documentación contextual del perfil de medida |
+| `measure_profile` | `varchar(64)` | `NOT NULL`, `CHECK (measure_profile IN ('pie_tablar','plancha','linear_piece'))` |
+| `price_unit` | `varchar(32)` | `NOT NULL`, `CHECK (price_unit IN ('pie_tablar','plancha','pieza','m3','m2','kg','litro'))` |
 | `is_active` | `boolean` | `NOT NULL DEFAULT true` |
-| `deactivated_at` | `timestamptz` | Soft delete |
-| `deactivated_by` | `uuid` | FK `users(id)` |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` |
 
+- `id` es la clave primaria natural e inmutable (reemplaza el par artificial `uuid id` + `code`).
 - `measure_profile` define el perfil de cálculo en el dominio (documento 03).
 - `pie_tablar`: usa códigos `espesor`, `ancho`, `largo`.
 - `plancha`: usa códigos `espesor_mm`, `largo`, `ancho`; la unidad base de stock es la plancha.
@@ -373,18 +372,16 @@ Sin soft delete: es un catálogo del sistema. Un usuario tiene **un rol** en el 
 | Columna | Tipo | Restricciones |
 | --- | --- | --- |
 | `id` | `uuid` | PK |
-| `product_type_id` | `uuid` | `NOT NULL`, FK `product_types(id)` |
-| `code` | `text` | `NOT NULL` |
-| `label` | `text` | `NOT NULL` |
-| `data_type` | `text` | `NOT NULL`, `CHECK (data_type IN ('texto','numero','enum','booleano'))` |
-| `unit` | `text` | `CHECK (unit IN ('in','ft','mm','cm','m'))` |
-| `canonical_unit` | `text` | `CHECK (canonical_unit IN ('in','ft','mm','cm','m'))` |
+| `product_type_id` | `varchar(64)` | `NOT NULL`, FK `product_types(id) ON DELETE RESTRICT` |
+| `code` | `varchar(64)` | `NOT NULL` |
+| `label` | `varchar(255)` | `NOT NULL` |
+| `data_type` | `varchar(32)` | `NOT NULL`, `CHECK (data_type IN ('texto','numero','enum'))` |
+| `unit` | `varchar(32)` | `CHECK (unit IN ('in','ft','mm','cm','m'))` |
+| `canonical_unit` | `varchar(32)` | `CHECK (canonical_unit IN ('in','ft','mm','cm','m'))` |
 | `options` | `jsonb` | Opciones para `enum` |
 | `is_required` | `boolean` | `NOT NULL DEFAULT false` |
 | `sort_order` | `integer` | `NOT NULL DEFAULT 0`, `CHECK (sort_order >= 0)` |
 | `is_active` | `boolean` | `NOT NULL DEFAULT true` |
-| `deactivated_at` | `timestamptz` | Soft delete |
-| `deactivated_by` | `uuid` | FK `users(id)` |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` |
 
@@ -393,28 +390,27 @@ Sin soft delete: es un catálogo del sistema. Un usuario tiene **un rol** en el 
 - `CHECK (data_type = 'enum' OR options IS NULL)`.
 - `CHECK (data_type <> 'enum' OR (options IS NOT NULL AND jsonb_typeof(options) = 'array'))`.
 - `CHECK (unit IS NULL OR data_type = 'numero')`.
+- Conversión a unidad canónica: al persistir una variante, si el atributo declara `unit` distinto a `canonical_unit`, el valor se convierte de forma exacta en dominio racional (ej. 50.8 mm → 2 in) antes de conformar el `canonical_key`.
 - `sort_order` es solo para UI; la clave canónica ordena por `code`.
-- Semilla tablón: `especie` (texto), `calidad` (enum), `espesor` (numero, `in`), `ancho` (numero, `in`), `largo` (numero, `ft`).
-- Semilla triplay: `tipo` (texto), `marca` (texto), `espesor_mm` (numero, `mm`), `largo` (numero, unidad definida), `ancho` (numero, unidad definida), `acabado` (texto), `presentacion` (texto), `descripcion` (texto).
+- Semilla tablón: `especie` (texto), `calidad` (enum), `espesor` (numero, `in`, canonical `in`), `ancho` (numero, `in`, canonical `in`), `largo` (numero, `ft`, canonical `ft`).
+- Semilla triplay: `tipo` (texto), `marca` (texto), `espesor_mm` (numero, `mm`, canonical `mm`), `largo` (numero, `m`, canonical `m`), `ancho` (numero, `m`, canonical `m`), `acabado` (texto), `presentacion` (texto), `descripcion` (texto).
 
 ### 3.8 `products`
 
 | Columna | Tipo | Restricciones |
 | --- | --- | --- |
 | `id` | `uuid` | PK |
-| `product_type_id` | `uuid` | `NOT NULL`, FK `product_types(id)` |
-| `code` | `text` | `NOT NULL`, `UNIQUE` |
-| `name` | `text` | `NOT NULL` |
+| `product_type_id` | `varchar(64)` | `NOT NULL`, FK `product_types(id)` |
+| `code` | `varchar(64)` | `NOT NULL`, `UNIQUE` |
+| `name` | `varchar(255)` | `NOT NULL` |
 | `description` | `text` | |
 | `is_active` | `boolean` | `NOT NULL DEFAULT true` |
-| `deactivated_at` | `timestamptz` | Soft delete |
-| `deactivated_by` | `uuid` | FK `users(id)` |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` |
 
 - `UNIQUE (id, product_type_id)` para permitir la FK compuesta desde `variants`.
 - Índice `(product_type_id)` para listar productos por tipo.
-- Soft delete.
+- Auditoría de desactivación en `audit_logs`.
 
 ### 3.9 `variants`
 
@@ -422,21 +418,20 @@ Sin soft delete: es un catálogo del sistema. Un usuario tiene **un rol** en el 
 | --- | --- | --- |
 | `id` | `uuid` | PK |
 | `product_id` | `uuid` | `NOT NULL` |
-| `product_type_id` | `uuid` | `NOT NULL` |
+| `product_type_id` | `varchar(64)` | `NOT NULL` |
 | `attributes` | `jsonb` | `NOT NULL`, `CHECK (jsonb_typeof(attributes) = 'object')` |
-| `canonical_key` | `text` | `NOT NULL`, `CHECK (length(canonical_key) > 0)` |
+| `canonical_key` | `varchar(255)` | `NOT NULL`, `CHECK (length(canonical_key) > 0)` |
 | `is_active` | `boolean` | `NOT NULL DEFAULT true` |
-| `deactivated_at` | `timestamptz` | Soft delete |
-| `deactivated_by` | `uuid` | FK `users(id)` |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` |
 
 - FK compuesta `(product_id, product_type_id)` → `products(id, product_type_id)`.
 - `UNIQUE (product_type_id, canonical_key)`.
+- Sin columna `sku`: la identidad única de la variante está 100% determinada por su tipo de producto y clave canónica de atributos normalizados.
 - Índice `(product_id)` para listar variantes de un producto.
 - No hay columnas de espesor, ancho, largo ni volumen: las medidas viven **solo** en `attributes`. El perfil de medida del tipo sabe qué códigos leer.
 - Los valores numéricos en `attributes` son strings decimales canónicos.
-- Soft delete.
+- Auditoría de desactivación en `audit_logs`.
 
 ### 3.10 `variant_prices`
 
@@ -445,10 +440,10 @@ Sin soft delete: es un catálogo del sistema. Un usuario tiene **un rol** en el 
 | `id` | `uuid` | PK |
 | `variant_id` | `uuid` | `NOT NULL`, FK `variants(id)` |
 | `warehouse_id` | `uuid` | `NOT NULL`, FK `warehouses(id)` |
-| `price` | `numeric(14,4)` | `NOT NULL`, `CHECK (price >= 0)` — en la `price_unit` del tipo |
+| `price_pen` | `numeric(12,4)` | `NOT NULL`, `CHECK (price_pen >= 0)` — en la `price_unit` del tipo |
 | `valid_from` | `timestamptz` | `NOT NULL DEFAULT now()` |
 | `valid_to` | `timestamptz` | |
-| `created_by` | `uuid` | FK `users(id)` |
+| `created_by` | `uuid` | `NOT NULL`, FK `users(id) ON DELETE RESTRICT` |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` |
 
 - `CHECK (valid_to IS NULL OR valid_to > valid_from)`.
@@ -457,9 +452,22 @@ Sin soft delete: es un catálogo del sistema. Un usuario tiene **un rol** en el 
   `EXCLUDE USING gist (variant_id WITH =, warehouse_id WITH =, tstzrange(valid_from, valid_to, '[)') WITH &&)`.
 - La extensión se crea en la migración inicial (`CREATE EXTENSION IF NOT EXISTS btree_gist;`); la imagen `postgres:16` de Compose y la de `testcontainers-go` incluyen el módulo contrib.
 - Índice `(variant_id, warehouse_id, valid_from DESC)` para historial.
-- El precio se guarda en la `price_unit` del tipo de producto, tal como se captura, sin conversión. Sin columna de moneda: el MVP es PEN.
+- El precio se guarda en Soles (`price_pen`) y en la `price_unit` del tipo de producto, tal como se captura, sin conversión.
 - La unidad no se duplica en la fila: se obtiene de `product_types.price_unit`, que es inmutable una vez que el tipo tiene variantes o precios.
-- Soft delete no aplica: el historial se conserva; un precio se cierra, no se borra.
+- Historial continuo sin soft delete: un precio se cierra fijando `valid_to`, nunca se borra.
+
+### 3.10.1 Desviaciones Aceptadas de la Etapa A (Catálogo)
+
+En el cierre de la Etapa A del catálogo (migración `00003_catalog_schema.sql`), se acordaron y formalizaron las siguientes desviaciones respecto al borrador conceptual original de este documento:
+
+1. **`id` natural en `product_types`:** Se utiliza `id VARCHAR(64)` como clave primaria natural (ej. `'tablon'`, `'triplay'`, `'liston'`), eliminando la columna redundante `code` y evitando UUIDs sintéticos innecesarios para tipos canónicos del negocio.
+2. **`price_pen` en lugar de `price` genérico:** La columna de `variant_prices` se nombra explícitamente `price_pen NUMERIC(12,4)` para tipificar la moneda de curso legal (PEN) a nivel de esquema físico.
+3. **`description` en `product_types`:** Se añade columna `description TEXT` para proveer contexto operativo sobre cada perfil de medida en interfaces administrativas.
+4. **Sin tipo `booleano` en `attribute_definitions.data_type`:** Los tipos permitidos son estrictamente `'texto'`, `'numero'` y `'enum'`. Los atributos del negocio maderero no requieren banderas booleanas (se modelan como enums para claridad y extensibilidad).
+5. **Sin columnas `deactivated_at`/`deactivated_by` directas en catálogo:** Las tablas de catálogo (`product_types`, `attribute_definitions`, `products`, `variants`) mantienen `is_active BOOLEAN NOT NULL DEFAULT true`. Toda la auditoría de desactivación (quién desactivó, cuándo y desde qué IP) se registra y consulta de manera uniforme en la tabla `audit_logs`.
+6. **Eliminación definitiva de `variants.sku`:** La clave única e inmutable de una variante es `(product_type_id, canonical_key)`. El campo artificial `sku` fue retirado para garantizar que cualquier tipo nuevo de producto se configure exclusivamente mediante datos y atributos, sin algoritmos de generación de SKU rígidos o acoplados.
+7. **`variant_prices.created_by NOT NULL` y `ON DELETE RESTRICT`:** Garantiza trazabilidad inmutable y obligatoria sobre el usuario que fijó cada tarifa.
+8. **`attribute_definitions.product_type_id ON DELETE RESTRICT`:** Previene la eliminación accidental en cascada de definiciones de atributos que estructuran el catálogo.
 
 ### 3.11 `movement_reasons`
 

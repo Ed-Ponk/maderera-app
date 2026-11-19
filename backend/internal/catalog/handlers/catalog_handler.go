@@ -353,7 +353,6 @@ func (h *CatalogHandler) GetVariantByID(w http.ResponseWriter, r *http.Request) 
 
 type CreateVariantRequest struct {
 	ProductID  uuid.UUID      `json:"product_id"`
-	SKU        string         `json:"sku"`
 	Attributes map[string]any `json:"attributes"`
 }
 
@@ -382,7 +381,6 @@ func (h *CatalogHandler) CreateVariant(w http.ResponseWriter, r *http.Request) {
 
 	variant, err := h.createVariantUC.Execute(r.Context(), usecases.CreateVariantInput{
 		ProductID:  productID,
-		SKU:        req.SKU,
 		Attributes: req.Attributes,
 		ActorID:    actor.UserID,
 		ActorRole:  actor.Role,

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"math/rand"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,6 +47,42 @@ func TestMovementDocument_Validation(t *testing.T) {
 		}
 		if !errors.Is(doc.Validate(nil), domain.ErrInvalidMovementType) {
 			t.Errorf("esperaba ErrInvalidMovementType, obtuvo: %v", doc.Validate(nil))
+		}
+	})
+
+	t.Run("rechaza proveedor que excede 150 caracteres", func(t *testing.T) {
+		doc := domain.MovementDocument{
+			WarehouseID:  warehouseID,
+			DocumentType: domain.MovementTypeIngreso,
+			UserID:       userID,
+			Supplier:     strings.Repeat("A", 151),
+		}
+		if !errors.Is(doc.Validate(nil), domain.ErrSupplierTooLong) {
+			t.Errorf("esperaba ErrSupplierTooLong, obtuvo: %v", doc.Validate(nil))
+		}
+	})
+
+	t.Run("rechaza texto de referencia que excede 255 caracteres", func(t *testing.T) {
+		doc := domain.MovementDocument{
+			WarehouseID:   warehouseID,
+			DocumentType:  domain.MovementTypeIngreso,
+			UserID:        userID,
+			ReferenceText: strings.Repeat("B", 256),
+		}
+		if !errors.Is(doc.Validate(nil), domain.ErrReferenceTextTooLong) {
+			t.Errorf("esperaba ErrReferenceTextTooLong, obtuvo: %v", doc.Validate(nil))
+		}
+	})
+
+	t.Run("rechaza observaciones que exceden 2000 caracteres", func(t *testing.T) {
+		doc := domain.MovementDocument{
+			WarehouseID:  warehouseID,
+			DocumentType: domain.MovementTypeIngreso,
+			UserID:       userID,
+			Observations: strings.Repeat("C", 2001),
+		}
+		if !errors.Is(doc.Validate(nil), domain.ErrObservationTooLong) {
+			t.Errorf("esperaba ErrObservationTooLong, obtuvo: %v", doc.Validate(nil))
 		}
 	})
 
@@ -222,6 +259,23 @@ func TestMovementDocument_Validation(t *testing.T) {
 		doc.ReversalOfID = &origID
 		if err := doc.Validate(nil); err != nil {
 			t.Errorf("debio ser valido con ReversalOfID: %v", err)
+		}
+
+		nilUUID := uuid.Nil
+		doc.ReversalOfID = &nilUUID
+		if !errors.Is(doc.Validate(nil), domain.ErrMissingReversalTarget) {
+			t.Errorf("esperaba ErrMissingReversalTarget cuando ReversalOfID apunta a uuid.Nil, obtuvo: %v", doc.Validate(nil))
+		}
+	})
+
+	t.Run("rechaza user_id vacio", func(t *testing.T) {
+		doc := domain.MovementDocument{
+			WarehouseID:  warehouseID,
+			DocumentType: domain.MovementTypeIngreso,
+			UserID:       uuid.Nil,
+		}
+		if !errors.Is(doc.Validate(nil), domain.ErrEmptyUserID) {
+			t.Errorf("esperaba ErrEmptyUserID, obtuvo: %v", doc.Validate(nil))
 		}
 	})
 }
@@ -593,6 +647,41 @@ func TestConsolidateLines_ZeroNetDeltaRejected(t *testing.T) {
 	if !errors.Is(err, domain.ErrZeroConsolidatedDelta) {
 		t.Fatalf("esperaba ErrZeroConsolidatedDelta cuando la suma neta es cero, obtuvo: %v", err)
 	}
+}
+
+func TestConsolidateLines_ErrorBranches(t *testing.T) {
+	variantID := uuid.New()
+	warehouseID := uuid.New()
+
+	t.Run("rechaza linea con VariantID vacio", func(t *testing.T) {
+		lines := []domain.MovementLine{
+			{VariantID: uuid.Nil, WarehouseID: warehouseID, QuantityDelta: 5},
+		}
+		_, _, err := domain.ConsolidateLines(lines)
+		if !errors.Is(err, domain.ErrEmptyVariantID) {
+			t.Errorf("esperaba ErrEmptyVariantID, obtuvo: %v", err)
+		}
+	})
+
+	t.Run("rechaza linea con WarehouseID vacio", func(t *testing.T) {
+		lines := []domain.MovementLine{
+			{VariantID: variantID, WarehouseID: uuid.Nil, QuantityDelta: 5},
+		}
+		_, _, err := domain.ConsolidateLines(lines)
+		if !errors.Is(err, domain.ErrEmptyWarehouseID) {
+			t.Errorf("esperaba ErrEmptyWarehouseID, obtuvo: %v", err)
+		}
+	})
+
+	t.Run("rechaza linea con QuantityDelta cero", func(t *testing.T) {
+		lines := []domain.MovementLine{
+			{VariantID: variantID, WarehouseID: warehouseID, QuantityDelta: 0},
+		}
+		_, _, err := domain.ConsolidateLines(lines)
+		if !errors.Is(err, domain.ErrZeroQuantityDelta) {
+			t.Errorf("esperaba ErrZeroQuantityDelta, obtuvo: %v", err)
+		}
+	})
 }
 
 func TestVerifyAndApplyConsolidatedStock_NoPartialMutation(t *testing.T) {

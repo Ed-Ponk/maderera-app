@@ -98,3 +98,51 @@ func TestMeasurement_RejectsInvalidInput(t *testing.T) {
 		t.Error("debe rechazar puntero nil")
 	}
 }
+
+func TestMeasurement_ConvertUnit_ExactRational(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		fromUnit string
+		toUnit   string
+		expected string
+	}{
+		{"50.8 mm to in", "50.8", "mm", "in", "2"},
+		{"25.4 mm to in", "25.4", "mm", "in", "1"},
+		{"12 in to ft", "12", "in", "ft", "1"},
+		{"2 ft to in", "2", "ft", "in", "24"},
+		{"1000 mm to m", "1000", "mm", "m", "1"},
+		{"1 m to cm", "1", "m", "cm", "100"},
+		{"100 cm to m", "100", "cm", "m", "1"},
+		{"identical units mm to mm", "42.5", "mm", "mm", "42.5"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := domain.ParseRat(tc.input)
+			if err != nil {
+				t.Fatalf("ParseRat error: %v", err)
+			}
+			res, err := domain.ConvertUnit(r, tc.fromUnit, tc.toUnit)
+			if err != nil {
+				t.Fatalf("ConvertUnit error: %v", err)
+			}
+			resStr := domain.FormatCanonicalNumber(res)
+			if resStr != tc.expected {
+				t.Errorf("de %s %s a %s: esperado %s, obtenido %s", tc.input, tc.fromUnit, tc.toUnit, tc.expected, resStr)
+			}
+		})
+	}
+
+	// Casos de error
+	r, _ := domain.ParseRat("10")
+	if _, err := domain.ConvertUnit(r, "km", "m"); err == nil {
+		t.Error("debe rechazar unidad fromUnit no soportada 'km'")
+	}
+	if _, err := domain.ConvertUnit(r, "m", "yarda"); err == nil {
+		t.Error("debe rechazar unidad toUnit no soportada 'yarda'")
+	}
+	if _, err := domain.ConvertUnit(nil, "m", "cm"); err == nil {
+		t.Error("debe rechazar valor nil")
+	}
+}

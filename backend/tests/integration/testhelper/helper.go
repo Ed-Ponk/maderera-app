@@ -12,6 +12,8 @@ import (
 	"maderera/backend/internal/catalog"
 	"maderera/backend/internal/health"
 	"maderera/backend/internal/identity"
+	"maderera/backend/internal/inventory"
+	"maderera/backend/platform/clock"
 	"maderera/backend/platform/config"
 	"maderera/backend/platform/httpx"
 	"maderera/backend/platform/httpx/middleware"
@@ -22,14 +24,15 @@ import (
 const DefaultTestSecret = "test_secret_key_with_at_least_32_characters_1234567890"
 
 type TestEnv struct {
-	Ctx      context.Context
-	DB       *testdb.TestDatabase
-	Pool     *pgxpool.Pool
-	Config   *config.Config
-	Identity *identity.Module
-	Health   *health.Module
-	Catalog  *catalog.Module
-	Router   http.Handler
+	Ctx       context.Context
+	DB        *testdb.TestDatabase
+	Pool      *pgxpool.Pool
+	Config    *config.Config
+	Identity  *identity.Module
+	Health    *health.Module
+	Catalog   *catalog.Module
+	Inventory *inventory.Module
+	Router    http.Handler
 }
 
 func SetupTestEnv(t *testing.T) *TestEnv {
@@ -89,14 +92,51 @@ func SetupTestEnv(t *testing.T) *TestEnv {
 	catalogMod := catalog.New(pool, cfg)
 	catalogMod.RegisterRoutes(server.Router, authMW, pwdMW)
 
+	inventoryMod := inventory.New(pool, cfg, clock.NewRealClock())
+	inventoryMod.RegisterRoutes(server.Router, authMW, pwdMW)
+
 	return &TestEnv{
-		Ctx:      ctx,
-		DB:       testDB,
-		Pool:     pool,
-		Config:   cfg,
-		Identity: identityMod,
-		Health:   healthMod,
-		Catalog:  catalogMod,
-		Router:   server.Router,
+		Ctx:       ctx,
+		DB:        testDB,
+		Pool:      pool,
+		Config:    cfg,
+		Identity:  identityMod,
+		Health:    healthMod,
+		Catalog:   catalogMod,
+		Inventory: inventoryMod,
+		Router:    server.Router,
 	}
 }
+
+// WaitForBlocked sondea PostgreSQL hasta que al menos minBlocked sesiones estén bloqueadas por blockerPID.
+// Espera 3 ms entre consultas para evitar busy-wait y liberar CPU mientras detecta locks rápidamente.
+// Comprueba el error del Scan en cada iteración y falla inmediatamente via t.Fatalf si la consulta falla.
+// Si se provee customQuery, la ejecuta; de lo contrario usa la consulta estándar sobre pg_blocking_pids.
+func WaitForBlocked(ctx context.Context, t *testing.T, pool *pgxpool.Pool, blockerPID int, minBlocked int, customQuery ...string) {
+	t.Helper()
+
+	query := `
+		SELECT count(*)
+		FROM pg_stat_activity
+		WHERE $1 = ANY(pg_blocking_pids(pid))
+	`
+	if len(customQuery) > 0 && customQuery[0] != "" {
+		query = customQuery[0]
+	}
+
+	start := time.Now()
+	for time.Since(start) < 5*time.Second {
+		var blockedCount int
+		err := pool.QueryRow(ctx, query, blockerPID).Scan(&blockedCount)
+		if err != nil {
+			t.Fatalf("error en consulta de contención en PostgreSQL (pid=%d): %v", blockerPID, err)
+		}
+		if blockedCount >= minBlocked {
+			return
+		}
+		time.Sleep(3 * time.Millisecond)
+	}
+
+	t.Fatalf("polling determinista agotado tras 5s: no se confirmó contención en PostgreSQL (esperados >= %d bloqueados por pid=%d)", minBlocked, blockerPID)
+}
+

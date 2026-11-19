@@ -57,12 +57,12 @@ func TestCatalog_Extensibility_NewProductTypePurelyWithData_AndRejectDuplicates(
 		VALUES ('liston', 'Listonería', 'Madera en listones para marcos y remates', 'pie_tablar', 'pie_tablar');
 
 		-- 2. Definir sus atributos en una sola sentencia respetando CHECKs
-		INSERT INTO attribute_definitions (product_type_id, attribute_code, name, data_type, canonical_unit, options, is_required, display_order)
+		INSERT INTO attribute_definitions (product_type_id, attribute_code, name, data_type, unit, canonical_unit, options, is_required, display_order)
 		VALUES 
-		  ('liston', 'calidad', 'Calidad Comercial', 'enum', NULL, '["comercial", "selecta"]'::jsonb, true, 1),
-		  ('liston', 'espesor', 'Espesor', 'numero', 'in', '[]'::jsonb, true, 2),
-		  ('liston', 'ancho', 'Ancho', 'numero', 'in', '[]'::jsonb, true, 3),
-		  ('liston', 'largo', 'Largo', 'numero', 'ft', '[]'::jsonb, true, 4);
+		  ('liston', 'calidad', 'Calidad Comercial', 'enum', NULL, NULL, '["comercial", "selecta"]'::jsonb, true, 1),
+		  ('liston', 'espesor', 'Espesor', 'numero', 'in', 'in', '[]'::jsonb, true, 2),
+		  ('liston', 'ancho', 'Ancho', 'numero', 'in', 'in', '[]'::jsonb, true, 3),
+		  ('liston', 'largo', 'Largo', 'numero', 'ft', 'ft', '[]'::jsonb, true, 4);
 	`
 	_, err = env.Pool.Exec(env.Ctx, listonSQL)
 	if err != nil {

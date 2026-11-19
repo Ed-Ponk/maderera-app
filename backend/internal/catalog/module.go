@@ -7,7 +7,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	auditRepos "maderera/backend/internal/audit/repositories"
-	"maderera/backend/internal/catalog/domain"
 	"maderera/backend/internal/catalog/handlers"
 	"maderera/backend/internal/catalog/repositories"
 	"maderera/backend/internal/catalog/usecases"
@@ -25,7 +24,7 @@ type Module struct {
 func New(pool *pgxpool.Pool, cfg *config.Config) *Module {
 	auditRepo := auditRepos.NewAuditRepository(pool)
 	catalogRepo := repositories.NewCatalogRepository(pool, auditRepo)
-	movementChecker := domain.NewNullMovementChecker()
+	movementChecker := repositories.NewPostgresMovementChecker(pool)
 
 	listVariantsUC := usecases.NewListVariantsUseCase(catalogRepo)
 	getVariantByIDUC := usecases.NewGetVariantByIDUseCase(catalogRepo)

@@ -2,10 +2,6 @@ package usecases
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
-	"strings"
 
 	"github.com/google/uuid"
 
@@ -18,7 +14,6 @@ import (
 
 type CreateVariantInput struct {
 	ProductID  uuid.UUID
-	SKU        string
 	Attributes map[string]any
 	ActorID    uuid.UUID
 	ActorRole  string
@@ -65,18 +60,10 @@ func (uc *CreateVariantUseCase) Execute(ctx context.Context, input CreateVariant
 		return nil, err
 	}
 
-	// 5. SKU autogenerado si no fue provisto
-	sku := strings.TrimSpace(input.SKU)
-	if sku == "" {
-		hash := sha256.Sum256([]byte(canonicalKey))
-		sku = fmt.Sprintf("%s-%s", product.Code, strings.ToUpper(hex.EncodeToString(hash[:4])))
-	}
-
 	variant := &domain.Variant{
 		ID:            uuid.New(),
 		ProductID:     product.ID,
 		ProductTypeID: product.ProductTypeID,
-		SKU:           sku,
 		Attributes:    normalizedAttrs,
 		CanonicalKey:  canonicalKey,
 		IsActive:      true,
@@ -87,7 +74,7 @@ func (uc *CreateVariantUseCase) Execute(ctx context.Context, input CreateVariant
 		return nil, err
 	}
 
-	// 6. Auditoría inmutable (old_data nil en creación)
+	// 5. Auditoría inmutable (old_data nil en creación)
 	_ = uc.auditRepo.Insert(ctx, &auditDomain.AuditEntry{
 		Action:     "variant.created",
 		ActorID:    &input.ActorID,
@@ -101,7 +88,6 @@ func (uc *CreateVariantUseCase) Execute(ctx context.Context, input CreateVariant
 			"id":              variant.ID.String(),
 			"product_id":      variant.ProductID.String(),
 			"product_type_id": variant.ProductTypeID,
-			"sku":             variant.SKU,
 			"canonical_key":   variant.CanonicalKey,
 			"attributes":      variant.Attributes,
 		},

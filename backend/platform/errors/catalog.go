@@ -56,26 +56,6 @@ var catalog = map[Code]ErrorDefinition{
 		HTTPStatus: http.StatusUnprocessableEntity,
 		Message:    "Stock insuficiente para completar la salida.",
 	},
-	CodeNegativeStockForbidden: {
-		HTTPStatus: http.StatusForbidden,
-		Message:    "No tienes autorización para registrar salidas sin stock disponible.",
-	},
-	CodeCostAlreadyCompleted: {
-		HTTPStatus: http.StatusConflict,
-		Message:    "El costo unitario de esta línea ya fue completado previamente.",
-	},
-	CodeCostCompletionForbidden: {
-		HTTPStatus: http.StatusForbidden,
-		Message:    "Solo el Dueño o Administrativo pueden completar costos pendientes.",
-	},
-	CodeCostAdjustmentForbidden: {
-		HTTPStatus: http.StatusForbidden,
-		Message:    "Solo el Dueño o Administrativo pueden ajustar costos.",
-	},
-	CodeCostNotCompletable: {
-		HTTPStatus: http.StatusUnprocessableEntity,
-		Message:    "La línea no corresponde a un ingreso o apertura con costo pendiente.",
-	},
 	CodeTransferAlreadyProcessed: {
 		HTTPStatus: http.StatusConflict,
 		Message:    "La transferencia ya fue procesada o anulada por otro usuario.",

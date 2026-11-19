@@ -218,10 +218,19 @@ func TestCatalog_PriceHistory_BtreeGist_RejectsOverlappingRanges(t *testing.T) {
 	}
 
 	// 2. Insertar variante de prueba directamente
+	adminUser := uuid.New()
+	_, err = env.Pool.Exec(env.Ctx, `
+		INSERT INTO users (id, email, full_name, password_hash, role_id)
+		VALUES ($1, 'admin-overlap@maderera.pe', 'Admin Overlap', 'hash', 'dueño')
+	`, adminUser)
+	if err != nil {
+		t.Fatalf("error insertando usuario: %v", err)
+	}
+
 	variantID := uuid.New()
 	_, err = env.Pool.Exec(env.Ctx, `
-		INSERT INTO variants (id, product_id, product_type_id, sku, attributes, canonical_key)
-		VALUES ($1, $2, 'tablon', 'TEST-GIST-VAR', '{"especie":"tornillo"}'::jsonb, '{"especie":"tornillo"}')
+		INSERT INTO variants (id, product_id, product_type_id, attributes, canonical_key)
+		VALUES ($1, $2, 'tablon', '{"especie":"tornillo"}'::jsonb, '{"especie":"tornillo"}')
 	`, variantID, products[0].ID)
 	if err != nil {
 		t.Fatalf("error insertando variante: %v", err)
@@ -232,9 +241,9 @@ func TestCatalog_PriceHistory_BtreeGist_RejectsOverlappingRanges(t *testing.T) {
 	t0 := baseTime
 	t2 := baseTime.Add(2 * time.Hour)
 	_, err = env.Pool.Exec(env.Ctx, `
-		INSERT INTO variant_prices (variant_id, warehouse_id, price_pen, valid_from, valid_to)
-		VALUES ($1, $2, 10.0000, $3, $4)
-	`, variantID, paitaID, t0, t2)
+		INSERT INTO variant_prices (variant_id, warehouse_id, price_pen, valid_from, valid_to, created_by)
+		VALUES ($1, $2, 10.0000, $3, $4, $5)
+	`, variantID, paitaID, t0, t2, adminUser)
 	if err != nil {
 		t.Fatalf("fallo insertando primer rango de precio: %v", err)
 	}
@@ -243,9 +252,9 @@ func TestCatalog_PriceHistory_BtreeGist_RejectsOverlappingRanges(t *testing.T) {
 	t1 := baseTime.Add(1 * time.Hour)
 	t3 := baseTime.Add(3 * time.Hour)
 	_, err = env.Pool.Exec(env.Ctx, `
-		INSERT INTO variant_prices (variant_id, warehouse_id, price_pen, valid_from, valid_to)
-		VALUES ($1, $2, 12.0000, $3, $4)
-	`, variantID, paitaID, t1, t3)
+		INSERT INTO variant_prices (variant_id, warehouse_id, price_pen, valid_from, valid_to, created_by)
+		VALUES ($1, $2, 12.0000, $3, $4, $5)
+	`, variantID, paitaID, t1, t3, adminUser)
 
 	if err == nil {
 		t.Fatalf("FALLO DE INTEGRIDAD: constraint btree_gist debió rechazar rangos temporales superpuestos")
@@ -274,10 +283,19 @@ func TestCatalog_PriceHistory_PartialIndex_RejectsMultipleActivePrices(t *testin
 		t.Fatalf("no se encontró producto base: %v", err)
 	}
 
+	adminUser := uuid.New()
+	_, err = env.Pool.Exec(env.Ctx, `
+		INSERT INTO users (id, email, full_name, password_hash, role_id)
+		VALUES ($1, 'admin-active@maderera.pe', 'Admin Active', 'hash', 'dueño')
+	`, adminUser)
+	if err != nil {
+		t.Fatalf("error insertando usuario: %v", err)
+	}
+
 	variantID := uuid.New()
 	_, err = env.Pool.Exec(env.Ctx, `
-		INSERT INTO variants (id, product_id, product_type_id, sku, attributes, canonical_key)
-		VALUES ($1, $2, 'tablon', 'TEST-PARTIAL-VAR', '{"especie":"cedro"}'::jsonb, '{"especie":"cedro"}')
+		INSERT INTO variants (id, product_id, product_type_id, attributes, canonical_key)
+		VALUES ($1, $2, 'tablon', '{"especie":"cedro"}'::jsonb, '{"especie":"cedro"}')
 	`, variantID, products[0].ID)
 	if err != nil {
 		t.Fatalf("error insertando variante: %v", err)
@@ -286,9 +304,9 @@ func TestCatalog_PriceHistory_PartialIndex_RejectsMultipleActivePrices(t *testin
 	// 1. Insertar primer precio vigente con valid_to = NULL
 	t0 := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
 	_, err = env.Pool.Exec(env.Ctx, `
-		INSERT INTO variant_prices (variant_id, warehouse_id, price_pen, valid_from, valid_to)
-		VALUES ($1, $2, 15.0000, $3, NULL)
-	`, variantID, paitaID, t0)
+		INSERT INTO variant_prices (variant_id, warehouse_id, price_pen, valid_from, valid_to, created_by)
+		VALUES ($1, $2, 15.0000, $3, NULL, $4)
+	`, variantID, paitaID, t0, adminUser)
 	if err != nil {
 		t.Fatalf("fallo insertando primer precio vigente: %v", err)
 	}
@@ -296,9 +314,9 @@ func TestCatalog_PriceHistory_PartialIndex_RejectsMultipleActivePrices(t *testin
 	// 2. Intentar insertar segundo precio vigente con valid_to = NULL para la misma variante y sede
 	t1 := time.Date(2026, 1, 1, 11, 0, 0, 0, time.UTC)
 	_, err = env.Pool.Exec(env.Ctx, `
-		INSERT INTO variant_prices (variant_id, warehouse_id, price_pen, valid_from, valid_to)
-		VALUES ($1, $2, 16.0000, $3, NULL)
-	`, variantID, paitaID, t1)
+		INSERT INTO variant_prices (variant_id, warehouse_id, price_pen, valid_from, valid_to, created_by)
+		VALUES ($1, $2, 16.0000, $3, NULL, $4)
+	`, variantID, paitaID, t1, adminUser)
 
 	if err == nil {
 		t.Fatalf("FALLO DE INTEGRIDAD: índice parcial idx_variant_prices_current debió rechazar múltiples precios activos (valid_to IS NULL)")
@@ -435,23 +453,7 @@ func TestCatalog_PriceHistory_ConcurrentUpdate_OneSucceedsOtherGets409(t *testin
 	}()
 
 	// 7. Polling determinista de pg_stat_activity: esperar hasta que la sesión de la petición HTTP quede bloqueada específicamente por txA (txAPID)
-	var lockAcquired bool
-	for start := time.Now(); time.Since(start) < 5*time.Second; {
-		var waitingLocks int
-		_ = env.Pool.QueryRow(env.Ctx, `
-			SELECT count(*) 
-			FROM pg_stat_activity 
-			WHERE $1 = ANY(pg_blocking_pids(pid))
-		`, txAPID).Scan(&waitingLocks)
-		if waitingLocks > 0 {
-			lockAcquired = true
-			break
-		}
-		time.Sleep(1 * time.Millisecond)
-	}
-	if !lockAcquired {
-		t.Fatalf("polling determinista agotado: la sesión HTTP no quedó bloqueada esperando el lock de txA (pid=%d)", txAPID)
-	}
+	testhelper.WaitForBlocked(env.Ctx, t, env.Pool, txAPID, 1)
 
 	// 8. En txA: cerrar la fila P0 e insertar nuevo precio P1 con valid_to = NULL, luego COMMIT
 	_, err = txA.Exec(env.Ctx, `
@@ -464,9 +466,9 @@ func TestCatalog_PriceHistory_ConcurrentUpdate_OneSucceedsOtherGets409(t *testin
 	}
 
 	_, err = txA.Exec(env.Ctx, `
-		INSERT INTO variant_prices (variant_id, warehouse_id, price_pen, valid_from, valid_to)
-		VALUES ($1, $2, 11.5000, transaction_timestamp(), NULL)
-	`, variantID, paitaID)
+		INSERT INTO variant_prices (variant_id, warehouse_id, price_pen, valid_from, valid_to, created_by)
+		VALUES ($1, $2, 11.5000, transaction_timestamp(), NULL, $3)
+	`, variantID, paitaID, owner.ID)
 	if err != nil {
 		t.Fatalf("error insertando nuevo precio en txA: %v", err)
 	}
@@ -618,9 +620,21 @@ func TestCatalog_PriceHistory_ConcurrentHTTPRequests_Barrier_One200One409(t *tes
 
 	close(startGate)
 
-	// 7. Polling determinista filtrando por auxPID: esperar hasta confirmar que ambas peticiones HTTP
-	// están bloqueadas en la cadena de contención originada por auxPID
-	var bothBlocked bool
+	// 7. Polling determinista filtrando por auxPID:
+	// ¿Qué cuenta la consulta recursiva?
+	// La CTE recursiva calcula el árbol (cierre transitivo) de sesiones bloqueadas por auxPID en pg_stat_activity:
+	// - 'blockers' extrae cada par (pid en espera, blocker_pid directo) usando unnest(pg_blocking_pids(pid)).
+	// - 'chain' parte de las sesiones bloqueadas directamente por auxPID ($1) y se expande recursivamente
+	//   hacia cualquier otra sesión bloqueada indirectamente a través de intermediarios encolados.
+	// - 'SELECT count(DISTINCT pid) FROM chain' cuenta cuántas conexiones HTTP están efectivamente esperando en el árbol.
+	//
+	// ¿Por qué >= 2?
+	// Se despachan dos peticiones HTTP concurrentes (reqA y reqB) compitiendo por actualizar el mismo precio.
+	// En PostgreSQL, una sesión adquiere el lock de fila y bloquea directamente a la otra, o txAux bloquea a la primera
+	// y la segunda queda encolada tras ella en espera de lock. Para garantizar una carrera real y determinista sin falsos positivos,
+	// debemos esperar a que AMBAS peticiones (>= 2) estén físicamente encoladas esperando el lock antes de liberar txAux.
+	// Si liberáramos txAux cuando solo hay 1 sesión encolada, la primera completaría su transacción antes de que la segunda
+	// alcance a registrar su contención, convirtiendo la prueba en dos ejecuciones secuenciales.
 	pollQuery := `
 		WITH RECURSIVE blockers AS (
 			SELECT pid, unnest(pg_blocking_pids(pid)) AS blocker_pid
@@ -634,18 +648,7 @@ func TestCatalog_PriceHistory_ConcurrentHTTPRequests_Barrier_One200One409(t *tes
 		)
 		SELECT count(DISTINCT pid) FROM chain;
 	`
-	for start := time.Now(); time.Since(start) < 5*time.Second; {
-		var blockedCount int
-		_ = env.Pool.QueryRow(env.Ctx, pollQuery, auxPID).Scan(&blockedCount)
-		if blockedCount >= 2 {
-			bothBlocked = true
-			break
-		}
-		time.Sleep(1 * time.Millisecond)
-	}
-	if !bothBlocked {
-		t.Fatalf("polling determinista agotado: las dos peticiones HTTP no quedaron bloqueadas por auxPID (pid=%d)", auxPID)
-	}
+	testhelper.WaitForBlocked(env.Ctx, t, env.Pool, auxPID, 2, pollQuery)
 
 	// 8. Liberar txAux haciendo rollback para que ambas peticiones compitan inmediatamente por la fila desbloqueada
 	if err := txAux.Rollback(env.Ctx); err != nil {

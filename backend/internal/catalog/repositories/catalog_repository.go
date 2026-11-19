@@ -138,7 +138,7 @@ func (r *pgxCatalogRepository) CountActiveProductsByType(ctx context.Context, ty
 // Attribute Definitions
 func (r *pgxCatalogRepository) ListAttributeDefinitions(ctx context.Context, productTypeID string) ([]domain.AttributeDefinition, error) {
 	query := `
-		SELECT id, product_type_id, attribute_code, name, data_type, is_required, options, canonical_unit, display_order, created_at, updated_at
+		SELECT id, product_type_id, attribute_code, name, data_type, is_required, options, unit, canonical_unit, display_order, created_at, updated_at
 		FROM attribute_definitions
 		WHERE product_type_id = $1
 		ORDER BY display_order ASC, name ASC
@@ -154,7 +154,7 @@ func (r *pgxCatalogRepository) ListAttributeDefinitions(ctx context.Context, pro
 		var ad domain.AttributeDefinition
 		if err := rows.Scan(
 			&ad.ID, &ad.ProductTypeID, &ad.AttributeCode, &ad.Name, &ad.DataType,
-			&ad.IsRequired, &ad.Options, &ad.CanonicalUnit, &ad.DisplayOrder,
+			&ad.IsRequired, &ad.Options, &ad.Unit, &ad.CanonicalUnit, &ad.DisplayOrder,
 			&ad.CreatedAt, &ad.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("error escaneando definicion de atributo: %w", err)
@@ -166,14 +166,14 @@ func (r *pgxCatalogRepository) ListAttributeDefinitions(ctx context.Context, pro
 
 func (r *pgxCatalogRepository) GetAttributeDefinition(ctx context.Context, productTypeID, attributeCode string) (*domain.AttributeDefinition, error) {
 	query := `
-		SELECT id, product_type_id, attribute_code, name, data_type, is_required, options, canonical_unit, display_order, created_at, updated_at
+		SELECT id, product_type_id, attribute_code, name, data_type, is_required, options, unit, canonical_unit, display_order, created_at, updated_at
 		FROM attribute_definitions
 		WHERE product_type_id = $1 AND attribute_code = $2
 	`
 	var ad domain.AttributeDefinition
 	err := r.pool.QueryRow(ctx, query, productTypeID, attributeCode).Scan(
 		&ad.ID, &ad.ProductTypeID, &ad.AttributeCode, &ad.Name, &ad.DataType,
-		&ad.IsRequired, &ad.Options, &ad.CanonicalUnit, &ad.DisplayOrder,
+		&ad.IsRequired, &ad.Options, &ad.Unit, &ad.CanonicalUnit, &ad.DisplayOrder,
 		&ad.CreatedAt, &ad.UpdatedAt,
 	)
 	if err != nil {
@@ -321,7 +321,7 @@ func (r *pgxCatalogRepository) CountActiveVariantsByProduct(ctx context.Context,
 // Variants
 func (r *pgxCatalogRepository) ListVariants(ctx context.Context, productTypeID string, productID *uuid.UUID, activeOnly bool) ([]domain.Variant, error) {
 	query := `
-		SELECT id, product_id, product_type_id, sku, attributes, canonical_key, is_active, created_at, updated_at
+		SELECT id, product_id, product_type_id, attributes, canonical_key, is_active, created_at, updated_at
 		FROM variants
 		WHERE ($1 = '' OR product_type_id = $1)
 		  AND ($2::uuid IS NULL OR product_id = $2)
@@ -339,7 +339,7 @@ func (r *pgxCatalogRepository) ListVariants(ctx context.Context, productTypeID s
 		var v domain.Variant
 		var attrsJSON []byte
 		if err := rows.Scan(
-			&v.ID, &v.ProductID, &v.ProductTypeID, &v.SKU,
+			&v.ID, &v.ProductID, &v.ProductTypeID,
 			&attrsJSON, &v.CanonicalKey, &v.IsActive, &v.CreatedAt, &v.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("error escaneando variante: %w", err)
@@ -356,14 +356,14 @@ func (r *pgxCatalogRepository) ListVariants(ctx context.Context, productTypeID s
 
 func (r *pgxCatalogRepository) GetVariantByID(ctx context.Context, id uuid.UUID) (*domain.Variant, error) {
 	query := `
-		SELECT id, product_id, product_type_id, sku, attributes, canonical_key, is_active, created_at, updated_at
+		SELECT id, product_id, product_type_id, attributes, canonical_key, is_active, created_at, updated_at
 		FROM variants
 		WHERE id = $1
 	`
 	var v domain.Variant
 	var attrsJSON []byte
 	err := r.pool.QueryRow(ctx, query, id).Scan(
-		&v.ID, &v.ProductID, &v.ProductTypeID, &v.SKU,
+		&v.ID, &v.ProductID, &v.ProductTypeID,
 		&attrsJSON, &v.CanonicalKey, &v.IsActive, &v.CreatedAt, &v.UpdatedAt,
 	)
 	if err != nil {
@@ -382,8 +382,8 @@ func (r *pgxCatalogRepository) GetVariantByID(ctx context.Context, id uuid.UUID)
 
 func (r *pgxCatalogRepository) CreateVariant(ctx context.Context, v *domain.Variant) error {
 	query := `
-		INSERT INTO variants (id, product_id, product_type_id, sku, attributes, canonical_key, is_active)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		INSERT INTO variants (id, product_id, product_type_id, attributes, canonical_key, is_active)
+		VALUES ($1, $2, $3, $4, $5, $6)
 	`
 	if v.ID == uuid.Nil {
 		v.ID = uuid.New()
@@ -393,14 +393,14 @@ func (r *pgxCatalogRepository) CreateVariant(ctx context.Context, v *domain.Vari
 		return fmt.Errorf("error serializando atributos: %w", err)
 	}
 
-	_, err = r.pool.Exec(ctx, query, v.ID, v.ProductID, v.ProductTypeID, v.SKU, attrsJSON, v.CanonicalKey, v.IsActive)
+	_, err = r.pool.Exec(ctx, query, v.ID, v.ProductID, v.ProductTypeID, attrsJSON, v.CanonicalKey, v.IsActive)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			if pgErr.ConstraintName == "uq_variants_type_canonical_key" {
 				return apperrors.New(apperrors.CodeDuplicateVariant)
 			}
-			return apperrors.NewWithMessage(apperrors.CodeConflict, "el SKU o clave de variante ya existe")
+			return apperrors.NewWithMessage(apperrors.CodeConflict, "la clave canónica de variante ya existe")
 		}
 		return fmt.Errorf("error insertando variante: %w", err)
 	}

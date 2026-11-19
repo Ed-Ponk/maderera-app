@@ -127,3 +127,46 @@ func FormatBoardFeet(r *big.Rat) string {
 func FormatCubicMeters(r *big.Rat) string {
 	return FormatRatToDecimals(r, 4)
 }
+
+func factorToMM(u string) (*big.Rat, error) {
+	switch strings.TrimSpace(strings.ToLower(u)) {
+	case "mm":
+		return big.NewRat(1, 1), nil
+	case "cm":
+		return big.NewRat(10, 1), nil
+	case "m":
+		return big.NewRat(1000, 1), nil
+	case "in":
+		return big.NewRat(127, 5), nil // 25.4 mm = 127/5
+	case "ft":
+		return big.NewRat(1524, 5), nil // 304.8 mm = 1524/5
+	default:
+		return nil, apperrors.NewWithMessage(apperrors.CodeInvalidInput, fmt.Sprintf("unidad no soportada: %s", u))
+	}
+}
+
+// ConvertUnit convierte un valor de fromUnit a toUnit usando aritmética racional exacta (*big.Rat).
+func ConvertUnit(val *big.Rat, fromUnit, toUnit string) (*big.Rat, error) {
+	if val == nil {
+		return nil, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "valor numérico nulo")
+	}
+	fromUnit = strings.TrimSpace(strings.ToLower(fromUnit))
+	toUnit = strings.TrimSpace(strings.ToLower(toUnit))
+	if fromUnit == toUnit {
+		return new(big.Rat).Set(val), nil
+	}
+
+	fromFactor, err := factorToMM(fromUnit)
+	if err != nil {
+		return nil, err
+	}
+	toFactor, err := factorToMM(toUnit)
+	if err != nil {
+		return nil, err
+	}
+
+	valMM := new(big.Rat).Mul(val, fromFactor)
+	result := new(big.Rat).Quo(valMM, toFactor)
+	return result, nil
+}
+

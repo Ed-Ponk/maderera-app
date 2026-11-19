@@ -3,16 +3,20 @@ package inventory_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"maderera/backend/internal/inventory/domain"
 	"maderera/backend/internal/inventory/repositories"
 	"maderera/backend/internal/inventory/usecases"
+	"maderera/backend/platform/clock"
 	apperrors "maderera/backend/platform/errors"
 	"maderera/backend/tests/integration/testhelper"
 )
@@ -35,9 +39,9 @@ func createTestVariant(t *testing.T, env *testhelper.TestEnv) uuid.UUID {
 	variantID := uuid.New()
 	canonicalKey := fmt.Sprintf("test-key-%s", variantID.String())
 	_, err = env.Pool.Exec(env.Ctx, `
-		INSERT INTO variants (id, product_id, product_type_id, sku, canonical_key, attributes, is_active)
-		VALUES ($1, $2, $3, $4, $5, '{}'::jsonb, true)
-	`, variantID, productID, productTypeID, "SKU-"+variantID.String()[:8], canonicalKey)
+		INSERT INTO variants (id, product_id, product_type_id, canonical_key, attributes, is_active)
+		VALUES ($1, $2, $3, $4, '{}'::jsonb, true)
+	`, variantID, productID, productTypeID, canonicalKey)
 	if err != nil {
 		t.Fatalf("error creando variante de prueba: %v", err)
 	}
@@ -53,8 +57,8 @@ func TestInventory_ScopeValidationBeforeTransaction_TalaraVsPaita(t *testing.T) 
 	}
 
 	repo := repositories.NewPGXInventoryRepository(env.Pool)
-	ingressUC := usecases.NewRegisterIngressUseCase(repo)
-	exitUC := usecases.NewRegisterExitUseCase(repo)
+	ingressUC := usecases.NewRegisterIngressUseCase(repo, clock.NewRealClock())
+	exitUC := usecases.NewRegisterExitUseCase(repo, clock.NewRealClock())
 
 	adminUserID, variantID, paitaID, talaraID := createTestFixtures(t, env)
 
@@ -115,7 +119,7 @@ func TestInventory_Concurrency_TwoSimultaneousExits_BarrierNoSleep(t *testing.T)
 	}
 
 	repo := repositories.NewPGXInventoryRepository(env.Pool)
-	exitUC := usecases.NewRegisterExitUseCase(repo)
+	exitUC := usecases.NewRegisterExitUseCase(repo, clock.NewRealClock())
 
 	userID, variantID, paitaID, _ := createTestFixtures(t, env)
 
@@ -204,7 +208,7 @@ func TestInventory_Concurrency_SimultaneousNewRowCreation_BarrierNoSleep(t *test
 	}
 
 	repo := repositories.NewPGXInventoryRepository(env.Pool)
-	ingressUC := usecases.NewRegisterIngressUseCase(repo)
+	ingressUC := usecases.NewRegisterIngressUseCase(repo, clock.NewRealClock())
 
 	userID, _, paitaID, _ := createTestFixtures(t, env)
 
@@ -284,7 +288,7 @@ func TestInventory_Concurrency_Idempotency_BarrierNoSleep(t *testing.T) {
 	}
 
 	repo := repositories.NewPGXInventoryRepository(env.Pool)
-	ingressUC := usecases.NewRegisterIngressUseCase(repo)
+	ingressUC := usecases.NewRegisterIngressUseCase(repo, clock.NewRealClock())
 
 	userID, variantID, paitaID, _ := createTestFixtures(t, env)
 
@@ -374,7 +378,7 @@ func TestInventory_Idempotency_DifferentPayload_409(t *testing.T) {
 	}
 
 	repo := repositories.NewPGXInventoryRepository(env.Pool)
-	ingressUC := usecases.NewRegisterIngressUseCase(repo)
+	ingressUC := usecases.NewRegisterIngressUseCase(repo, clock.NewRealClock())
 
 	userID, variantID, paitaID, _ := createTestFixtures(t, env)
 
@@ -431,7 +435,7 @@ func TestInventory_Idempotency_RoleFilteredSavedResponse(t *testing.T) {
 	}
 
 	repo := repositories.NewPGXInventoryRepository(env.Pool)
-	exitUC := usecases.NewRegisterExitUseCase(repo)
+	exitUC := usecases.NewRegisterExitUseCase(repo, clock.NewRealClock())
 
 	ownerID, variantID, paitaID, _ := createTestFixtures(t, env)
 
@@ -528,7 +532,7 @@ func TestInventory_Concurrency_DeterministicRowLock_PgBlockingPids(t *testing.T)
 	}
 
 	repo := repositories.NewPGXInventoryRepository(env.Pool)
-	exitUC := usecases.NewRegisterExitUseCase(repo)
+	exitUC := usecases.NewRegisterExitUseCase(repo, clock.NewRealClock())
 
 	userID, variantID, paitaID, _ := createTestFixtures(t, env)
 
@@ -575,24 +579,8 @@ func TestInventory_Concurrency_DeterministicRowLock_PgBlockingPids(t *testing.T)
 		tx2Done <- err
 	}()
 
-	// Pollear pg_stat_activity para verificar que Tx2 está activamente bloqueada por Tx1 (pg_blocking_pids)
-	blockedConfirmed := false
-	for attempt := 0; attempt < 50; attempt++ {
-		var count int
-		_ = env.Pool.QueryRow(env.Ctx, `
-			SELECT count(*) FROM pg_stat_activity
-			WHERE $1 = ANY(pg_blocking_pids(pid))
-		`, tx1PID).Scan(&count)
-		if count > 0 {
-			blockedConfirmed = true
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-
-	if !blockedConfirmed {
-		t.Fatal("no se confirmo contencion en PostgreSQL: Tx2 no aparecio en pg_blocking_pids de Tx1")
-	}
+	// Verificar con helper que Tx2 está activamente bloqueada por Tx1
+	testhelper.WaitForBlocked(env.Ctx, t, env.Pool, tx1PID, 1)
 
 	// Liberar el lock de Tx1 para que Tx2 proceda
 	_ = tx1.Rollback(env.Ctx)
@@ -616,7 +604,7 @@ func TestInventory_Concurrency_TwoExitsUnderStock_BothPass(t *testing.T) {
 	}
 
 	repo := repositories.NewPGXInventoryRepository(env.Pool)
-	exitUC := usecases.NewRegisterExitUseCase(repo)
+	exitUC := usecases.NewRegisterExitUseCase(repo, clock.NewRealClock())
 
 	userID, variantID, paitaID, _ := createTestFixtures(t, env)
 
@@ -685,7 +673,7 @@ func TestInventory_Permissions_VentasCannotIngress(t *testing.T) {
 	}
 
 	repo := repositories.NewPGXInventoryRepository(env.Pool)
-	ingressUC := usecases.NewRegisterIngressUseCase(repo)
+	ingressUC := usecases.NewRegisterIngressUseCase(repo, clock.NewRealClock())
 
 	userID, variantID, paitaID, _ := createTestFixtures(t, env)
 
@@ -785,7 +773,7 @@ func TestInventory_UnstockedExit_ConsecutiveExitsNoOutboxDuplicate(t *testing.T)
 	}
 
 	repo := repositories.NewPGXInventoryRepository(env.Pool)
-	exitUC := usecases.NewRegisterExitUseCase(repo)
+	exitUC := usecases.NewRegisterExitUseCase(repo, clock.NewRealClock())
 
 	userID, variantID, paitaID, _ := createTestFixtures(t, env)
 
@@ -854,7 +842,7 @@ func TestInventory_UnstockedExit_ConsecutiveExitsNoOutboxDuplicate(t *testing.T)
 	}
 
 	// Verificar que en outbox_events existe exactamente 1 evento pendiente para este dedup_key (ON CONFLICT DO NOTHING)
-	dedupKey := fmt.Sprintf("negative_stock:%s:%s", paitaID, variantID)
+	dedupKey := domain.DedupKeyNegativeStock(paitaID, variantID)
 	var pendingCount int
 	_ = env.Pool.QueryRow(env.Ctx, `
 		SELECT count(*) FROM outbox_events WHERE dedup_key = $1 AND status = 'pending'
@@ -872,8 +860,8 @@ func TestInventory_Kardex_MonotonicSeqOrdering(t *testing.T) {
 	}
 
 	repo := repositories.NewPGXInventoryRepository(env.Pool)
-	ingressUC := usecases.NewRegisterIngressUseCase(repo)
-	exitUC := usecases.NewRegisterExitUseCase(repo)
+	ingressUC := usecases.NewRegisterIngressUseCase(repo, clock.NewRealClock())
+	exitUC := usecases.NewRegisterExitUseCase(repo, clock.NewRealClock())
 
 	userID, variantID, paitaID, _ := createTestFixtures(t, env)
 
@@ -987,7 +975,7 @@ func TestInventory_Exit_EncargadoCanRegisterUnstockedExitWithObservation(t *test
 	}
 
 	repo := repositories.NewPGXInventoryRepository(env.Pool)
-	exitUC := usecases.NewRegisterExitUseCase(repo)
+	exitUC := usecases.NewRegisterExitUseCase(repo, clock.NewRealClock())
 
 	_, variantID, paitaID, _ := createTestFixtures(t, env)
 
@@ -1061,8 +1049,8 @@ func TestInventory_Alerts_MinStockDownwardCrossingAndRearming(t *testing.T) {
 	}
 
 	repo := repositories.NewPGXInventoryRepository(env.Pool)
-	exitUC := usecases.NewRegisterExitUseCase(repo)
-	ingressUC := usecases.NewRegisterIngressUseCase(repo)
+	exitUC := usecases.NewRegisterExitUseCase(repo, clock.NewRealClock())
+	ingressUC := usecases.NewRegisterIngressUseCase(repo, clock.NewRealClock())
 
 	userID, variantID, paitaID, _ := createTestFixtures(t, env)
 
@@ -1083,7 +1071,7 @@ func TestInventory_Alerts_MinStockDownwardCrossingAndRearming(t *testing.T) {
 		ON CONFLICT (variant_id, warehouse_id) DO UPDATE SET current_stock = 15
 	`, variantID, paitaID)
 
-	minDedupKey := fmt.Sprintf("min_stock:%s:%s", paitaID, variantID)
+	minDedupKey := domain.DedupKeyMinStock(paitaID, variantID)
 
 	// Salida 1: 3 unidades -> nuevo saldo = 12 (12 >= 10: NO cruza umbral descendente)
 	_, err = exitUC.Execute(env.Ctx, usecases.RegisterExitInput{
@@ -1188,5 +1176,357 @@ func TestInventory_Alerts_MinStockDownwardCrossingAndRearming(t *testing.T) {
 	`, minDedupKey).Scan(&alertCount)
 	if alertCount != 1 {
 		t.Fatalf("la alerta rearmada debio registrarse activamente ante el nuevo cruce descendente, encontradas: %d", alertCount)
+	}
+}
+
+// 15. Motivo con applies_to incorrecto es rechazado en integración
+func TestInventory_Reason_AppliesToMismatch(t *testing.T) {
+	env := testhelper.SetupTestEnv(t)
+	if env == nil {
+		return
+	}
+
+	repo := repositories.NewPGXInventoryRepository(env.Pool)
+	ingressUC := usecases.NewRegisterIngressUseCase(repo, clock.NewRealClock())
+	exitUC := usecases.NewRegisterExitUseCase(repo, clock.NewRealClock())
+
+	userID, variantID, paitaID, _ := createTestFixtures(t, env)
+
+	// Caso A: Ingreso intentando usar motivo de salida (venta_mostrador)
+	_, err := ingressUC.Execute(env.Ctx, usecases.RegisterIngressInput{
+		ActorID:           userID,
+		ActorRole:         "dueño",
+		ActorWarehouseIDs: []uuid.UUID{paitaID},
+		WarehouseID:       paitaID,
+		ReasonCode:        "venta_mostrador", // Motivo configurado con applies_to = 'salida'
+		Lines:             []usecases.LineItemInput{{VariantID: variantID, Quantity: 10}},
+	})
+	if err == nil {
+		t.Fatal("debio fallar: venta_mostrador no aplica a documentos de tipo ingreso")
+	}
+	var appErr *apperrors.DomainError
+	if !errors.As(err, &appErr) || appErr.Code != apperrors.CodeInvalidInput {
+		t.Fatalf("esperaba error CodeInvalidInput para motivo incompatible en ingreso, obtuvo: %v", err)
+	}
+
+	// Caso B: Salida intentando usar motivo de ingreso (compra_aserradero)
+	_, err = exitUC.Execute(env.Ctx, usecases.RegisterExitInput{
+		ActorID:           userID,
+		ActorRole:         "dueño",
+		ActorWarehouseIDs: []uuid.UUID{paitaID},
+		WarehouseID:       paitaID,
+		ReasonCode:        "compra_aserradero", // Motivo configurado con applies_to = 'ingreso'
+		ReferenceText:     "Boleta-Mismatch",
+		Lines:             []usecases.LineItemInput{{VariantID: variantID, Quantity: 5}},
+	})
+	if err == nil {
+		t.Fatal("debio fallar: compra_aserradero no aplica a documentos de tipo salida")
+	}
+	if !errors.As(err, &appErr) || appErr.Code != apperrors.CodeInvalidInput {
+		t.Fatalf("esperaba error CodeInvalidInput para motivo incompatible en salida, obtuvo: %v", err)
+	}
+
+	// Verificar que no se insertó ningún documento en la base de datos
+	var count int
+	_ = env.Pool.QueryRow(env.Ctx, `SELECT count(*) FROM movement_documents WHERE warehouse_id = $1`, paitaID).Scan(&count)
+	if count != 0 {
+		t.Fatalf("se creo documento indebido: %d", count)
+	}
+}
+
+// 16. Sede sin negativo: saldo -3, ingreso +2 pasa; salida -1 se rechaza
+func TestInventory_DeltaUpdate_DisallowedNegativeWarehouse_PartialRegularizationPassesAndExceedFails(t *testing.T) {
+	env := testhelper.SetupTestEnv(t)
+	if env == nil {
+		return
+	}
+
+	repo := repositories.NewPGXInventoryRepository(env.Pool)
+	ingressUC := usecases.NewRegisterIngressUseCase(repo, clock.NewRealClock())
+	exitUC := usecases.NewRegisterExitUseCase(repo, clock.NewRealClock())
+
+	userID, variantID, paitaID, _ := createTestFixtures(t, env)
+
+	// 1. Asegurar que Paita tiene allow_negative_stock = false
+	_, err := env.Pool.Exec(env.Ctx, `UPDATE warehouses SET allow_negative_stock = false WHERE id = $1`, paitaID)
+	if err != nil {
+		t.Fatalf("error configurando paita: %v", err)
+	}
+
+	// 2. Inducir saldo inicial en -3
+	_, err = env.Pool.Exec(env.Ctx, `UPDATE warehouses SET allow_negative_stock = true WHERE id = $1`, paitaID)
+	if err != nil {
+		t.Fatalf("error habilitando allow_negative: %v", err)
+	}
+	_, err = env.Pool.Exec(env.Ctx, `
+		INSERT INTO stock_balances (variant_id, warehouse_id, current_stock)
+		VALUES ($1, $2, -3)
+		ON CONFLICT (variant_id, warehouse_id) DO UPDATE SET current_stock = -3
+	`, variantID, paitaID)
+	if err != nil {
+		t.Fatalf("error fijando saldo inicial en -3: %v", err)
+	}
+	_, err = env.Pool.Exec(env.Ctx, `UPDATE warehouses SET allow_negative_stock = false WHERE id = $1`, paitaID)
+	if err != nil {
+		t.Fatalf("error deshabilitando allow_negative: %v", err)
+	}
+
+	// 3. Ingreso +2: pasa (mejora el saldo de -3 a -1, regularización parcial permitida)
+	_, err = ingressUC.Execute(env.Ctx, usecases.RegisterIngressInput{
+		ActorID:           userID,
+		ActorRole:         "dueño",
+		ActorWarehouseIDs: []uuid.UUID{paitaID},
+		WarehouseID:       paitaID,
+		ReasonCode:        "compra_aserradero",
+		Lines:             []usecases.LineItemInput{{VariantID: variantID, Quantity: 2}},
+	})
+	if err != nil {
+		t.Fatalf("ingreso +2 debio permitirse (regularizacion parcial), fallo: %v", err)
+	}
+
+	var curStock int
+	err = env.Pool.QueryRow(env.Ctx, `SELECT current_stock FROM stock_balances WHERE variant_id = $1 AND warehouse_id = $2`, variantID, paitaID).Scan(&curStock)
+	if err != nil {
+		t.Fatalf("error leyendo saldo: %v", err)
+	}
+	if curStock != -1 {
+		t.Fatalf("esperaba saldo -1 tras ingreso de +2 sobre -3, obtuvo: %d", curStock)
+	}
+
+	// 4. Salida -1: se rechaza (empeoraría el saldo de -1 a -2 en sede sin negativos)
+	_, err = exitUC.Execute(env.Ctx, usecases.RegisterExitInput{
+		ActorID:           userID,
+		ActorRole:         "dueño",
+		ActorWarehouseIDs: []uuid.UUID{paitaID},
+		WarehouseID:       paitaID,
+		ReasonCode:        "venta_mostrador",
+		ReferenceText:     "Boleta-Reject",
+		Observations:      "Intento de salida en descubierto",
+		Lines:             []usecases.LineItemInput{{VariantID: variantID, Quantity: 1}},
+	})
+	if err == nil {
+		t.Fatal("salida -1 debio rechazarse porque allow_negative_stock = false y empeoraria el saldo a -2")
+	}
+	var appErr *apperrors.DomainError
+	if !errors.As(err, &appErr) || appErr.Code != apperrors.CodeInsufficientStock {
+		t.Fatalf("esperaba error CodeInsufficientStock, obtuvo: %v", err)
+	}
+
+	// Verificar que el saldo sigue intacto en -1
+	err = env.Pool.QueryRow(env.Ctx, `SELECT current_stock FROM stock_balances WHERE variant_id = $1 AND warehouse_id = $2`, variantID, paitaID).Scan(&curStock)
+	if err != nil {
+		t.Fatalf("error leyendo saldo post-rechazo: %v", err)
+	}
+	if curStock != -1 {
+		t.Fatalf("el saldo no debio alterarse tras el rechazo, valor actual: %d", curStock)
+	}
+}
+
+// 17. DTO de respuesta para stock: tags JSON correctos y ausencia total de claves de costo para Ventas y Encargado
+func TestInventory_StockDTO_JSONTagsAndNoCostFieldsForVentasAndEncargado(t *testing.T) {
+	env := testhelper.SetupTestEnv(t)
+	if env == nil {
+		return
+	}
+
+	repo := repositories.NewPGXInventoryRepository(env.Pool)
+	getWarehouseStockUC := usecases.NewGetWarehouseStockUseCase(repo)
+
+	userID, variantID, paitaID, _ := createTestFixtures(t, env)
+
+	_, err := env.Pool.Exec(env.Ctx, `
+		INSERT INTO stock_balances (variant_id, warehouse_id, current_stock)
+		VALUES ($1, $2, 42)
+		ON CONFLICT (variant_id, warehouse_id) DO UPDATE SET current_stock = 42
+	`, variantID, paitaID)
+	if err != nil {
+		t.Fatalf("error sembrando saldo: %v", err)
+	}
+
+	forbiddenCostKeys := []string{
+		"cost", "unit_cost", "cost_price", "average_cost", "total_cost", "cost_pending", "price",
+	}
+
+	testRoles := []string{"ventas", "encargado_almacen"}
+	for _, role := range testRoles {
+		t.Run("Role_"+role, func(t *testing.T) {
+			res, err := getWarehouseStockUC.Execute(env.Ctx, usecases.GetWarehouseStockInput{
+				ActorID:           userID,
+				ActorRole:         role,
+				ActorWarehouseIDs: []uuid.UUID{paitaID},
+				WarehouseID:       paitaID,
+			})
+			if err != nil {
+				t.Fatalf("consulta de stock fallo para rol %s: %v", role, err)
+			}
+			if len(res) == 0 {
+				t.Fatalf("esperaba al menos un saldo para rol %s", role)
+			}
+
+			// Serializar a JSON
+			data, err := json.Marshal(res)
+			if err != nil {
+				t.Fatalf("error serializando StockBalanceDTO: %v", err)
+			}
+
+			var rawList []map[string]any
+			if err := json.Unmarshal(data, &rawList); err != nil {
+				t.Fatalf("error deserializando a mapa generico: %v", err)
+			}
+
+			for _, rawItem := range rawList {
+				// Comprobar presencia de campos del DTO
+				if _, ok := rawItem["variant_id"]; !ok {
+					t.Error("falta tag json 'variant_id' en StockBalanceDTO")
+				}
+				if _, ok := rawItem["warehouse_id"]; !ok {
+					t.Error("falta tag json 'warehouse_id' en StockBalanceDTO")
+				}
+				if _, ok := rawItem["current_stock"]; !ok {
+					t.Error("falta tag json 'current_stock' en StockBalanceDTO")
+				}
+				if _, ok := rawItem["updated_at"]; !ok {
+					t.Error("falta tag json 'updated_at' en StockBalanceDTO")
+				}
+
+				// Comprobar ausencia de cualquier clave de costo
+				for _, forbidden := range forbiddenCostKeys {
+					if _, found := rawItem[forbidden]; found {
+						t.Errorf("VIOLACION DE DOMINIO: clave de costo '%s' expuesta a rol %s en stock", forbidden, role)
+					}
+				}
+			}
+
+			// Comprobación sobre el payload JSON plano
+			jsonStr := strings.ToLower(string(data))
+			for _, forbidden := range forbiddenCostKeys {
+				if strings.Contains(jsonStr, `"`+forbidden+`"`) {
+					t.Errorf("VIOLACION DE DOMINIO: string JSON contiene clave prohibida '%s' para rol %s", forbidden, role)
+				}
+			}
+		})
+	}
+}
+
+// 18. Stock consolidado respetando alcance por rol
+func TestInventory_ConsolidatedStock_RoleScopeAndJSONNoCost(t *testing.T) {
+	env := testhelper.SetupTestEnv(t)
+	if env == nil {
+		return
+	}
+
+	repo := repositories.NewPGXInventoryRepository(env.Pool)
+	getConsolidatedUC := usecases.NewGetConsolidatedStockUseCase(repo)
+
+	userID, variantID1, paitaID, talaraID := createTestFixtures(t, env)
+
+	// Crear una segunda variante de prueba
+	var prodID uuid.UUID
+	var prodType string
+	_ = env.Pool.QueryRow(env.Ctx, "SELECT id, product_type_id FROM products LIMIT 1").Scan(&prodID, &prodType)
+	variantID2 := uuid.New()
+	_, err := env.Pool.Exec(env.Ctx, `
+		INSERT INTO variants (id, product_id, product_type_id, canonical_key, attributes)
+		VALUES ($1, $2, $3, $4, '{"especie":"cedro"}'::jsonb)
+	`, variantID2, prodID, prodType, "tablon:cedro:"+variantID2.String()[:8])
+	if err != nil {
+		t.Fatalf("error creando variante 2: %v", err)
+	}
+
+	// Sembrar saldos:
+	// V1: Paita = 10, Talara = 25 -> Total = 35
+	// V2: Paita = 5,  Talara = 15 -> Total = 20
+	_, _ = env.Pool.Exec(env.Ctx, `
+		INSERT INTO stock_balances (variant_id, warehouse_id, current_stock) VALUES 
+		($1, $2, 10), ($1, $3, 25), ($4, $2, 5), ($4, $3, 15)
+		ON CONFLICT (variant_id, warehouse_id) DO UPDATE SET current_stock = EXCLUDED.current_stock
+	`, variantID1, paitaID, talaraID, variantID2)
+
+	// Caso 1: Dueño (Rol Global) -> ve el consolidado de TODAS las sedes activas
+	resDueno, err := getConsolidatedUC.Execute(env.Ctx, usecases.GetConsolidatedStockInput{
+		ActorID:           userID,
+		ActorRole:         "dueño",
+		ActorWarehouseIDs: nil,
+	})
+	if err != nil {
+		t.Fatalf("consulta consolidada para Dueño fallo: %v", err)
+	}
+	if len(resDueno) < 2 {
+		t.Fatalf("esperaba al menos 2 variantes en el consolidado, obtuvo: %d", len(resDueno))
+	}
+
+	for _, item := range resDueno {
+		if item.VariantID == variantID1 {
+			if item.TotalStock != 35 {
+				t.Errorf("Dueño: esperaba total 35 para V1, obtuvo: %d", item.TotalStock)
+			}
+			if len(item.WarehouseBalances) != 2 {
+				t.Errorf("Dueño: esperaba 2 sedes en balances de V1, obtuvo: %d", len(item.WarehouseBalances))
+			}
+		}
+		if item.VariantID == variantID2 {
+			if item.TotalStock != 20 {
+				t.Errorf("Dueño: esperaba total 20 para V2, obtuvo: %d", item.TotalStock)
+			}
+			if len(item.WarehouseBalances) != 2 {
+				t.Errorf("Dueño: esperaba 2 sedes en balances de V2, obtuvo: %d", len(item.WarehouseBalances))
+			}
+		}
+	}
+
+	// Caso 2: Ventas asignado ÚNICAMENTE a Talara -> solo ve saldos de Talara
+	resVentasTalara, err := getConsolidatedUC.Execute(env.Ctx, usecases.GetConsolidatedStockInput{
+		ActorID:           userID,
+		ActorRole:         "ventas",
+		ActorWarehouseIDs: []uuid.UUID{talaraID},
+	})
+	if err != nil {
+		t.Fatalf("consulta consolidada para Ventas fallo: %v", err)
+	}
+
+	for _, item := range resVentasTalara {
+		if item.VariantID == variantID1 {
+			if item.TotalStock != 25 {
+				t.Errorf("Ventas Talara: esperaba total 25 para V1 (solo Talara), obtuvo: %d", item.TotalStock)
+			}
+			if len(item.WarehouseBalances) != 1 || item.WarehouseBalances[0].WarehouseID != talaraID {
+				t.Errorf("Ventas Talara no debio ver sedes fuera de su alcance")
+			}
+		}
+		if item.VariantID == variantID2 {
+			if item.TotalStock != 15 {
+				t.Errorf("Ventas Talara: esperaba total 15 para V2 (solo Talara), obtuvo: %d", item.TotalStock)
+			}
+			if len(item.WarehouseBalances) != 1 || item.WarehouseBalances[0].WarehouseID != talaraID {
+				t.Errorf("Ventas Talara no debio ver sedes fuera de su alcance")
+			}
+		}
+	}
+
+	// Caso 3: Usuario sin sedes asignadas -> CodeWarehouseOutOfScope
+	_, err = getConsolidatedUC.Execute(env.Ctx, usecases.GetConsolidatedStockInput{
+		ActorID:           userID,
+		ActorRole:         "ventas",
+		ActorWarehouseIDs: []uuid.UUID{},
+	})
+	if err == nil {
+		t.Fatal("usuario sin sedes debio ser rechazado con CodeWarehouseOutOfScope")
+	}
+	var appErr *apperrors.DomainError
+	if !errors.As(err, &appErr) || appErr.Code != apperrors.CodeWarehouseOutOfScope {
+		t.Fatalf("esperaba error CodeWarehouseOutOfScope, obtuvo: %v", err)
+	}
+
+	// Caso 4: Serialización JSON no expone claves de costo en el consolidado
+	data, err := json.Marshal(resVentasTalara)
+	if err != nil {
+		t.Fatalf("error serializando ConsolidatedVariantStockDTO: %v", err)
+	}
+	forbiddenCostKeys := []string{"cost", "unit_cost", "cost_price", "average_cost", "total_cost", "cost_pending", "price"}
+	jsonStr := strings.ToLower(string(data))
+	for _, forbidden := range forbiddenCostKeys {
+		if strings.Contains(jsonStr, `"`+forbidden+`"`) {
+			t.Errorf("VIOLACION DE DOMINIO: string JSON de consolidado contiene clave prohibida '%s'", forbidden)
+		}
 	}
 }

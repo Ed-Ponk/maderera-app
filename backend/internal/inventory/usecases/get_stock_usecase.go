@@ -5,7 +5,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"maderera/backend/internal/inventory/domain"
+	identitydomain "maderera/backend/internal/identity/domain"
 	apperrors "maderera/backend/platform/errors"
 )
 
@@ -24,9 +24,14 @@ func NewGetWarehouseStockUseCase(repo InventoryRepository) *GetWarehouseStockUse
 	return &GetWarehouseStockUseCase{repo: repo}
 }
 
-func (uc *GetWarehouseStockUseCase) Execute(ctx context.Context, input GetWarehouseStockInput) ([]domain.StockBalance, error) {
-	// 1. Verificación de alcance por sede ANTES de consultar
-	if input.ActorRole != "dueño" {
+func (uc *GetWarehouseStockUseCase) Execute(ctx context.Context, input GetWarehouseStockInput) ([]StockBalanceDTO, error) {
+	// 1. Verificación de permiso ver_stock desde la matriz autoritativa de Fase 2
+	if !identitydomain.HasPermission(input.ActorRole, identitydomain.PermissionViewStock) {
+		return nil, apperrors.New(apperrors.CodePermissionDenied)
+	}
+
+	// 2. Verificación de alcance por sede ANTES de consultar base de datos
+	if !identitydomain.IsGlobalRole(input.ActorRole) {
 		inScope := false
 		for _, wID := range input.ActorWarehouseIDs {
 			if wID == input.WarehouseID {
@@ -39,7 +44,7 @@ func (uc *GetWarehouseStockUseCase) Execute(ctx context.Context, input GetWareho
 		}
 	}
 
-	// 2. Verificación de sede activa
+	// 3. Verificación de sede activa
 	active, err := uc.repo.IsWarehouseActive(ctx, input.WarehouseID)
 	if err != nil {
 		return nil, err
@@ -48,5 +53,19 @@ func (uc *GetWarehouseStockUseCase) Execute(ctx context.Context, input GetWareho
 		return nil, apperrors.NewWithMessage(apperrors.CodeConflict, "la sede no existe o se encuentra inactiva")
 	}
 
-	return uc.repo.GetStockByWarehouse(ctx, input.WarehouseID)
+	balances, err := uc.repo.GetStockByWarehouse(ctx, input.WarehouseID)
+	if err != nil {
+		return nil, err
+	}
+
+	dtos := make([]StockBalanceDTO, len(balances))
+	for i, b := range balances {
+		dtos[i] = StockBalanceDTO{
+			VariantID:    b.VariantID,
+			WarehouseID:  b.WarehouseID,
+			CurrentStock: b.CurrentStock,
+			UpdatedAt:    b.UpdatedAt,
+		}
+	}
+	return dtos, nil
 }

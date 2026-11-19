@@ -49,6 +49,19 @@ func SetupPostgres(ctx context.Context) (*TestDatabase, error) {
 	}
 	defer dbRoot.Close()
 
+	// Esperar que el puerto mapeado de Docker esté receptivo
+	var pingErr error
+	for attempt := 0; attempt < 20; attempt++ {
+		pingErr = dbRoot.PingContext(ctx)
+		if pingErr == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if pingErr != nil {
+		return nil, fmt.Errorf("error alcanzando contenedor postgres tras reintentos: %w", pingErr)
+	}
+
 	initSQL := `
 		CREATE EXTENSION IF NOT EXISTS btree_gist;
 
