@@ -38,6 +38,12 @@ func New(pool *pgxpool.Pool, cfg *config.Config, clk clock.Clock) *Module {
 	completeCostUC := usecases.NewCompleteMovementLineCostUseCase(repo, clk)
 	getPendingCostsUC := usecases.NewGetPendingCostsUseCase(repo)
 	getUnregularizedStockUC := usecases.NewGetUnregularizedStockUseCase(repo)
+	dispatchTransferUC := usecases.NewDispatchTransferUseCase(repo, clk)
+	receiveTransferUC := usecases.NewReceiveTransferUseCase(repo, clk)
+	cancelTransferUC := usecases.NewCancelTransferUseCase(repo, clk)
+	getTransferUC := usecases.NewGetTransferUseCase(repo)
+	listTransfersUC := usecases.NewListTransfersUseCase(repo)
+	cutUC := usecases.NewCutUseCase(repo, clk)
 
 	handler := handlers.NewInventoryHandler(
 		ingressUC,
@@ -52,6 +58,12 @@ func New(pool *pgxpool.Pool, cfg *config.Config, clk clock.Clock) *Module {
 		completeCostUC,
 		getPendingCostsUC,
 		getUnregularizedStockUC,
+		dispatchTransferUC,
+		receiveTransferUC,
+		cancelTransferUC,
+		getTransferUC,
+		listTransfersUC,
+		cutUC,
 	)
 
 	return &Module{
@@ -121,6 +133,42 @@ func (m *Module) RegisterRoutes(r chi.Router, authMW, pwdMW func(http.Handler) h
 			costRouter.Get("/pending-costs", m.Handler.GetPendingCosts)
 			costRouter.Post("/movement-lines/{line_id}/cost", m.Handler.CompleteMovementLineCost)
 			costRouter.Get("/unregularized", m.Handler.GetUnregularizedStock)
+		})
+
+		// Registro de Cortes Atómicos (Dueño, Administrativo, Encargado de Almacén)
+		invRouter.Group(func(cutRouter chi.Router) {
+			canCutMW := middleware.RequireRole("dueño", "administrativo", "encargado_almacen")
+			cutRouter.Use(canCutMW)
+			cutRouter.Post("/cuts", m.Handler.RegisterCut)
+			cutRouter.Post("/movements/cut", m.Handler.RegisterCut)
+		})
+	})
+
+	// Transferencias entre Sedes
+	r.Route("/api/v1/transfers", func(transRouter chi.Router) {
+		transRouter.Use(authMW)
+		transRouter.Use(pwdMW)
+
+		// Consultas generales de transferencias
+		transRouter.Get("/", m.Handler.ListTransfers)
+		transRouter.Get("/{id}", m.Handler.GetTransfer)
+
+		// Despacho de Transferencia (Dueño, Administrativo, Encargado)
+		transRouter.Group(func(dispatchRouter chi.Router) {
+			dispatchRouter.Use(middleware.RequireRole("dueño", "administrativo", "encargado_almacen"))
+			dispatchRouter.Post("/", m.Handler.DispatchTransfer)
+		})
+
+		// Recepción de Transferencia (Dueño, Administrativo, Encargado, Ventas)
+		transRouter.Group(func(receiveRouter chi.Router) {
+			receiveRouter.Use(middleware.RequireRole("dueño", "administrativo", "encargado_almacen", "ventas"))
+			receiveRouter.Post("/{id}/receive", m.Handler.ReceiveTransfer)
+		})
+
+		// Anulación de Transferencia (Dueño, Administrativo, Encargado)
+		transRouter.Group(func(cancelRouter chi.Router) {
+			cancelRouter.Use(middleware.RequireRole("dueño", "administrativo", "encargado_almacen"))
+			cancelRouter.Post("/{id}/cancel", m.Handler.CancelTransfer)
 		})
 	})
 }

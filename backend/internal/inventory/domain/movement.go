@@ -10,18 +10,21 @@ import (
 )
 
 type MovementDocument struct {
-	ID            uuid.UUID
-	WarehouseID   uuid.UUID
-	DocumentType  MovementType
-	ReasonID      *uuid.UUID
-	EntryDate     *time.Time
-	Supplier      string
-	ReferenceText string
-	Observations  string
-	ReversalOfID  *uuid.UUID
-	IsReversed    bool
-	UserID        uuid.UUID
-	CreatedAt     time.Time
+	ID               uuid.UUID
+	WarehouseID      uuid.UUID
+	DocumentType     MovementType
+	ReasonID         *uuid.UUID
+	EntryDate        *time.Time
+	Supplier         string
+	ReferenceText    string
+	Observations     string
+	ReversalOfID     *uuid.UUID
+	IsReversed       bool
+	UserID           uuid.UUID
+	CutID            *uuid.UUID
+	WasteReasonID    *uuid.UUID
+	WasteObservation string
+	CreatedAt        time.Time
 }
 
 func (d MovementDocument) Validate(reason *MovementReason) error {
@@ -76,15 +79,17 @@ func (d MovementDocument) Validate(reason *MovementReason) error {
 }
 
 type MovementLine struct {
-	ID              uuid.UUID
-	DocumentID      uuid.UUID
-	VariantID       uuid.UUID
-	WarehouseID     uuid.UUID
-	QuantityDelta   int
-	IsUnstockedExit bool
-	ReversesLineID  *uuid.UUID
-	Seq             int64
-	CreatedAt       time.Time
+	ID                uuid.UUID
+	DocumentID        uuid.UUID
+	VariantID         uuid.UUID
+	WarehouseID       uuid.UUID
+	QuantityDelta     int
+	IsUnstockedExit   bool
+	ReversesLineID    *uuid.UUID
+	ParentLineID      *uuid.UUID
+	SourceEntryLineID *uuid.UUID
+	Seq               int64
+	CreatedAt         time.Time
 }
 
 func (l MovementLine) Validate(doc *MovementDocument) error {
@@ -224,6 +229,12 @@ func ConsolidateLines(lines []MovementLine) (map[StockKey]int, []StockKey, error
 	}
 
 	// Orden canónico lexicográfico: variant_id ASC, luego warehouse_id ASC
+	keys := SortStockKeys(consolidated)
+	return consolidated, keys, nil
+}
+
+// SortStockKeys ordena las claves de saldo en orden canónico determinista anti-deadlock (variant_id ASC, warehouse_id ASC)
+func SortStockKeys(consolidated map[StockKey]int) []StockKey {
 	keys := make([]StockKey, 0, len(consolidated))
 	for k := range consolidated {
 		keys = append(keys, k)
@@ -236,8 +247,7 @@ func ConsolidateLines(lines []MovementLine) (map[StockKey]int, []StockKey, error
 		}
 		return bytes.Compare(keys[i].WarehouseID[:], keys[j].WarehouseID[:]) < 0
 	})
-
-	return consolidated, keys, nil
+	return keys
 }
 
 // VerifyAndApplyConsolidatedStock valida exhaustivamente todos los deltas consolidados primero

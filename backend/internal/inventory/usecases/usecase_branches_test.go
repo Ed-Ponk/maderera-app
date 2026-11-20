@@ -126,6 +126,21 @@ func (m *MockInventoryTxRepo) CreateMovementLineCost(ctx context.Context, cost *
 func (m *MockInventoryTxRepo) GetMovementLineForCosting(ctx context.Context, lineID uuid.UUID) (*domain.MovementLineForCosting, error) {
 	return nil, nil
 }
+func (m *MockInventoryTxRepo) CreateTransfer(ctx context.Context, t *domain.Transfer) error {
+	return nil
+}
+func (m *MockInventoryTxRepo) GetTransferForUpdate(ctx context.Context, id uuid.UUID) (*domain.Transfer, error) {
+	return nil, nil
+}
+func (m *MockInventoryTxRepo) UpdateTransferStatus(ctx context.Context, id uuid.UUID, status domain.TransferStatus, docID *uuid.UUID, userID uuid.UUID, timestamp time.Time) error {
+	return nil
+}
+func (m *MockInventoryTxRepo) UpdateTransferLinesReceived(ctx context.Context, transferID uuid.UUID, lines []domain.TransferLine) error {
+	return nil
+}
+func (m *MockInventoryTxRepo) GetLatestIngressMovementLine(ctx context.Context, warehouseID, variantID uuid.UUID) (*uuid.UUID, error) {
+	return nil, nil
+}
 
 // MockInventoryRepo implementa InventoryRepository para pruebas unitarias de casos de uso.
 type MockInventoryRepo struct {
@@ -228,6 +243,18 @@ func (m *MockInventoryRepo) GetUnregularizedStock(ctx context.Context, warehouse
 	return []domain.UnregularizedStockItem{}, nil
 }
 func (m *MockInventoryRepo) GetMovementLineForCosting(ctx context.Context, lineID uuid.UUID) (*domain.MovementLineForCosting, error) {
+	return nil, nil
+}
+func (m *MockInventoryRepo) GetTransferByID(ctx context.Context, id uuid.UUID) (*domain.Transfer, error) {
+	return nil, nil
+}
+func (m *MockInventoryRepo) ListTransfers(ctx context.Context, warehouseID *uuid.UUID, status *domain.TransferStatus, limit, offset int) ([]domain.Transfer, error) {
+	return []domain.Transfer{}, nil
+}
+func (m *MockInventoryRepo) GetVariantForCut(ctx context.Context, variantID uuid.UUID) (*domain.CutPiece, error) {
+	return nil, nil
+}
+func (m *MockInventoryRepo) GetLatestIngressMovementLine(ctx context.Context, warehouseID, variantID uuid.UUID) (*uuid.UUID, error) {
 	return nil, nil
 }
 func (m *MockInventoryRepo) ExecuteTransaction(ctx context.Context, fn func(txRepo usecases.InventoryTxRepository) error) error {

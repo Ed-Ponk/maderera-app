@@ -144,6 +144,22 @@ var catalog = map[Code]ErrorDefinition{
 		HTTPStatus: http.StatusBadRequest,
 		Message:    "El formato del costo unitario es inválido (debe ser numérico mayor o igual a cero, con un máximo de 4 decimales y sin notación científica).",
 	},
+	CodeCannotCancelReceivedTransfer: {
+		HTTPStatus: http.StatusConflict,
+		Message:    "Una transferencia recibida no se puede anular. Corrige con un ajuste.",
+	},
+	CodeInvalidTransition: {
+		HTTPStatus: http.StatusConflict,
+		Message:    "La transferencia no está en el estado necesario para esta acción.",
+	},
+	CodeCutVolumeExceeded: {
+		HTTPStatus: http.StatusUnprocessableEntity,
+		Message:    "Los retazos superan el volumen o área de la pieza original. Revisa las medidas.",
+	},
+	CodeSameWarehouseTransfer: {
+		HTTPStatus: http.StatusUnprocessableEntity,
+		Message:    "Las sedes de origen y destino de la transferencia deben ser distintas.",
+	},
 }
 
 func New(code Code) *DomainError {

@@ -53,6 +53,11 @@ type InventoryRepository interface {
 	GetUnregularizedStock(ctx context.Context, warehouseID *uuid.UUID, allowedWarehouseIDs []uuid.UUID) ([]domain.UnregularizedStockItem, error)
 	GetMovementLineForCosting(ctx context.Context, lineID uuid.UUID) (*domain.MovementLineForCosting, error)
 
+	// Transferencias y Cortes (Fase 5A)
+	GetTransferByID(ctx context.Context, id uuid.UUID) (*domain.Transfer, error)
+	ListTransfers(ctx context.Context, warehouseID *uuid.UUID, status *domain.TransferStatus, limit, offset int) ([]domain.Transfer, error)
+	GetVariantForCut(ctx context.Context, variantID uuid.UUID) (*domain.CutPiece, error)
+
 	// Ejecución atómica transaccional
 	ExecuteTransaction(ctx context.Context, fn func(txRepo InventoryTxRepository) error) error
 }
@@ -83,6 +88,13 @@ type InventoryTxRepository interface {
 	CreateMovementLineCosts(ctx context.Context, costs []domain.MovementLineCost) error
 	CreateMovementLineCost(ctx context.Context, cost *domain.MovementLineCost) error
 	GetMovementLineForCosting(ctx context.Context, lineID uuid.UUID) (*domain.MovementLineForCosting, error)
+
+	// Transferencias y Cortes (Fase 5A)
+	CreateTransfer(ctx context.Context, t *domain.Transfer) error
+	GetTransferForUpdate(ctx context.Context, id uuid.UUID) (*domain.Transfer, error)
+	UpdateTransferStatus(ctx context.Context, id uuid.UUID, status domain.TransferStatus, docID *uuid.UUID, userID uuid.UUID, timestamp time.Time) error
+	UpdateTransferLinesReceived(ctx context.Context, transferID uuid.UUID, lines []domain.TransferLine) error
+	GetLatestIngressMovementLine(ctx context.Context, warehouseID, variantID uuid.UUID) (*uuid.UUID, error)
 
 	// Alertas y Outbox
 	CreateOutboxEvent(ctx context.Context, eventType, dedupKey string, payload []byte) error

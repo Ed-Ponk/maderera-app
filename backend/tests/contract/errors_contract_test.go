@@ -44,6 +44,12 @@ func TestContract_MobileErrorEnvelopeAndStatusCodes(t *testing.T) {
 		apperrors.CodeDuplicateVariant:                  http.StatusConflict,            // 409
 		apperrors.CodeCannotDeactivateWithActiveVariants: http.StatusConflict,            // 409
 		apperrors.CodeCannotDeactivateWithActiveProducts: http.StatusConflict,            // 409
+		apperrors.CodeCostNotCompletable:                 http.StatusUnprocessableEntity, // 422
+		apperrors.CodeInvalidUnitCost:                    http.StatusBadRequest,          // 400
+		apperrors.CodeCannotCancelReceivedTransfer:      http.StatusConflict,            // 409
+		apperrors.CodeInvalidTransition:                  http.StatusConflict,            // 409
+		apperrors.CodeCutVolumeExceeded:                  http.StatusUnprocessableEntity, // 422
+		apperrors.CodeSameWarehouseTransfer:              http.StatusUnprocessableEntity, // 422
 		apperrors.CodeInsufficientStock:                 http.StatusUnprocessableEntity, // 422
 		apperrors.CodeTooManyRequests:                   http.StatusTooManyRequests,     // 429
 		apperrors.CodeInternalError:                     http.StatusInternalServerError, // 500

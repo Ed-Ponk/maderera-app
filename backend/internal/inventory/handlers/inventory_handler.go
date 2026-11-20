@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"maderera/backend/internal/inventory/domain"
 	"maderera/backend/internal/inventory/usecases"
 	apperrors "maderera/backend/platform/errors"
 	"maderera/backend/platform/httpx/middleware"
@@ -32,6 +33,12 @@ type InventoryHandler struct {
 	completeCostUC         *usecases.CompleteMovementLineCostUseCase
 	getPendingCostsUC      *usecases.GetPendingCostsUseCase
 	getUnregularizedStockUC *usecases.GetUnregularizedStockUseCase
+	dispatchTransferUC     *usecases.DispatchTransferUseCase
+	receiveTransferUC      *usecases.ReceiveTransferUseCase
+	cancelTransferUC       *usecases.CancelTransferUseCase
+	getTransferUC          *usecases.GetTransferUseCase
+	listTransfersUC        *usecases.ListTransfersUseCase
+	cutUC                  *usecases.CutUseCase
 }
 
 func NewInventoryHandler(
@@ -47,6 +54,12 @@ func NewInventoryHandler(
 	completeCostUC *usecases.CompleteMovementLineCostUseCase,
 	getPendingCostsUC *usecases.GetPendingCostsUseCase,
 	getUnregularizedStockUC *usecases.GetUnregularizedStockUseCase,
+	dispatchTransferUC *usecases.DispatchTransferUseCase,
+	receiveTransferUC *usecases.ReceiveTransferUseCase,
+	cancelTransferUC *usecases.CancelTransferUseCase,
+	getTransferUC *usecases.GetTransferUseCase,
+	listTransfersUC *usecases.ListTransfersUseCase,
+	cutUC *usecases.CutUseCase,
 ) *InventoryHandler {
 	return &InventoryHandler{
 		ingressUC:              ingressUC,
@@ -61,6 +74,12 @@ func NewInventoryHandler(
 		completeCostUC:         completeCostUC,
 		getPendingCostsUC:      getPendingCostsUC,
 		getUnregularizedStockUC: getUnregularizedStockUC,
+		dispatchTransferUC:     dispatchTransferUC,
+		receiveTransferUC:      receiveTransferUC,
+		cancelTransferUC:       cancelTransferUC,
+		getTransferUC:          getTransferUC,
+		listTransfersUC:        listTransfersUC,
+		cutUC:                  cutUC,
 	}
 }
 
@@ -736,3 +755,363 @@ func (h *InventoryHandler) GetUnregularizedStock(w http.ResponseWriter, r *http.
 		Items: items,
 	})
 }
+
+// DispatchTransfer procesa el despacho de una transferencia entre sedes con bloqueo canónico.
+// HTTP 201 Created para despachos nuevos, HTTP 200 OK para replays idempotentes.
+func (h *InventoryHandler) DispatchTransfer(w http.ResponseWriter, r *http.Request) {
+	actor := middleware.ActorFromContext(r.Context())
+	if actor == nil {
+		response.Error(w, r, apperrors.New(apperrors.CodeUnauthenticated))
+		return
+	}
+
+	bodyBytes, err := io.ReadAll(r.Body)
+	if err != nil {
+		response.Error(w, r, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "error leyendo cuerpo de petición"))
+		return
+	}
+
+	var req DispatchTransferRequest
+	if err := json.Unmarshal(bodyBytes, &req); err != nil {
+		response.Error(w, r, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "cuerpo de petición inválido"))
+		return
+	}
+
+	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if idempotencyKey == "" {
+		response.Error(w, r, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "cabecera Idempotency-Key es obligatoria"))
+		return
+	}
+	hash := sha256.Sum256(bodyBytes)
+	reqHash := hex.EncodeToString(hash[:])
+
+	lines := make([]usecases.DispatchTransferLineInput, len(req.Lines))
+	for i, l := range req.Lines {
+		lines[i] = usecases.DispatchTransferLineInput{
+			VariantID: l.VariantID,
+			Quantity:  l.Quantity,
+		}
+	}
+
+	res, err := h.dispatchTransferUC.Execute(r.Context(), usecases.DispatchTransferInput{
+		ActorID:                actor.UserID,
+		ActorRole:              actor.Role,
+		ActorWarehouseIDs:      actor.Warehouses,
+		OriginWarehouseID:      req.OriginWarehouseID,
+		DestinationWarehouseID: req.DestinationWarehouseID,
+		Lines:                  lines,
+		IdempotencyKey:         idempotencyKey,
+		Endpoint:               r.URL.Path,
+		RequestHash:            reqHash,
+		IPAddress:              r.RemoteAddr,
+		UserAgent:              r.UserAgent(),
+	})
+	if err != nil {
+		response.Error(w, r, err)
+		return
+	}
+
+	status := http.StatusCreated
+	if res.Replayed {
+		status = http.StatusOK
+		w.Header().Set("X-Idempotent-Replay", "true")
+	}
+
+	response.JSON(w, status, res)
+}
+
+// ReceiveTransfer procesa la recepción de mercadería de una transferencia en sede destino.
+// HTTP 200 OK tanto para nueva recepción como para replays idempotentes.
+func (h *InventoryHandler) ReceiveTransfer(w http.ResponseWriter, r *http.Request) {
+	actor := middleware.ActorFromContext(r.Context())
+	if actor == nil {
+		response.Error(w, r, apperrors.New(apperrors.CodeUnauthenticated))
+		return
+	}
+
+	transferIDStr := chi.URLParam(r, "id")
+	transferID, err := uuid.Parse(transferIDStr)
+	if err != nil {
+		response.Error(w, r, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "id de transferencia inválido"))
+		return
+	}
+
+	bodyBytes, err := io.ReadAll(r.Body)
+	if err != nil {
+		response.Error(w, r, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "error leyendo cuerpo de petición"))
+		return
+	}
+
+	var req ReceiveTransferRequest
+	if err := json.Unmarshal(bodyBytes, &req); err != nil {
+		response.Error(w, r, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "cuerpo de petición inválido"))
+		return
+	}
+
+	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if idempotencyKey == "" {
+		response.Error(w, r, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "cabecera Idempotency-Key es obligatoria"))
+		return
+	}
+	hash := sha256.Sum256(bodyBytes)
+	reqHash := hex.EncodeToString(hash[:])
+
+	lines := make([]usecases.ReceiveTransferLineInput, len(req.Lines))
+	for i, l := range req.Lines {
+		var vID uuid.UUID
+		if l.VariantID != nil {
+			vID = *l.VariantID
+		}
+		lines[i] = usecases.ReceiveTransferLineInput{
+			TransferLineID:        l.TransferLineID,
+			VariantID:             vID,
+			QuantityReceived:      l.QuantityReceived,
+			DifferenceReason:      l.DifferenceReason,
+			DifferenceObservation: l.DifferenceObservation,
+		}
+	}
+
+	res, err := h.receiveTransferUC.Execute(r.Context(), usecases.ReceiveTransferInput{
+		ActorID:           actor.UserID,
+		ActorRole:         actor.Role,
+		ActorWarehouseIDs: actor.Warehouses,
+		TransferID:        transferID,
+		Lines:             lines,
+		IdempotencyKey:    idempotencyKey,
+		Endpoint:          r.URL.Path,
+		RequestHash:       reqHash,
+		IPAddress:         r.RemoteAddr,
+		UserAgent:         r.UserAgent(),
+	})
+	if err != nil {
+		response.Error(w, r, err)
+		return
+	}
+
+	if res.Replayed {
+		w.Header().Set("X-Idempotent-Replay", "true")
+	}
+
+	response.JSON(w, http.StatusOK, res)
+}
+
+// CancelTransfer procesa la anulación de una transferencia despachada y revierte el stock en origen.
+func (h *InventoryHandler) CancelTransfer(w http.ResponseWriter, r *http.Request) {
+	actor := middleware.ActorFromContext(r.Context())
+	if actor == nil {
+		response.Error(w, r, apperrors.New(apperrors.CodeUnauthenticated))
+		return
+	}
+
+	transferIDStr := chi.URLParam(r, "id")
+	transferID, err := uuid.Parse(transferIDStr)
+	if err != nil {
+		response.Error(w, r, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "id de transferencia inválido"))
+		return
+	}
+
+	bodyBytes, _ := io.ReadAll(r.Body)
+	var req CancelTransferRequest
+	if len(bodyBytes) > 0 {
+		_ = json.Unmarshal(bodyBytes, &req)
+	}
+
+	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if idempotencyKey == "" {
+		response.Error(w, r, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "cabecera Idempotency-Key es obligatoria"))
+		return
+	}
+	hash := sha256.Sum256(bodyBytes)
+	reqHash := hex.EncodeToString(hash[:])
+
+	res, err := h.cancelTransferUC.Execute(r.Context(), usecases.CancelTransferInput{
+		ActorID:           actor.UserID,
+		ActorRole:         actor.Role,
+		ActorWarehouseIDs: actor.Warehouses,
+		TransferID:        transferID,
+		Observations:      req.Observations,
+		IdempotencyKey:    idempotencyKey,
+		Endpoint:          r.URL.Path,
+		RequestHash:       reqHash,
+		IPAddress:         r.RemoteAddr,
+		UserAgent:         r.UserAgent(),
+	})
+	if err != nil {
+		response.Error(w, r, err)
+		return
+	}
+
+	if res.Replayed {
+		w.Header().Set("X-Idempotent-Replay", "true")
+	}
+
+	response.JSON(w, http.StatusOK, res)
+}
+
+// GetTransfer consulta el detalle de una transferencia con ocultamiento estricto de costos según rol.
+func (h *InventoryHandler) GetTransfer(w http.ResponseWriter, r *http.Request) {
+	actor := middleware.ActorFromContext(r.Context())
+	if actor == nil {
+		response.Error(w, r, apperrors.New(apperrors.CodeUnauthenticated))
+		return
+	}
+
+	transferIDStr := chi.URLParam(r, "id")
+	transferID, err := uuid.Parse(transferIDStr)
+	if err != nil {
+		response.Error(w, r, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "id de transferencia inválido"))
+		return
+	}
+
+	res, err := h.getTransferUC.Execute(r.Context(), actor.Role, actor.Warehouses, transferID)
+	if err != nil {
+		response.Error(w, r, err)
+		return
+	}
+
+	response.JSON(w, http.StatusOK, res)
+}
+
+// ListTransfers lista transferencias filtradas opcionalmente por sede y estado.
+func (h *InventoryHandler) ListTransfers(w http.ResponseWriter, r *http.Request) {
+	actor := middleware.ActorFromContext(r.Context())
+	if actor == nil {
+		response.Error(w, r, apperrors.New(apperrors.CodeUnauthenticated))
+		return
+	}
+
+	var warehouseID *uuid.UUID
+	whParam := strings.TrimSpace(r.URL.Query().Get("warehouse_id"))
+	if whParam != "" {
+		parsed, err := uuid.Parse(whParam)
+		if err != nil {
+			response.Error(w, r, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "warehouse_id inválido"))
+			return
+		}
+		warehouseID = &parsed
+	}
+
+	var status *domain.TransferStatus
+	statusParam := strings.TrimSpace(r.URL.Query().Get("status"))
+	if statusParam != "" {
+		st := domain.TransferStatus(statusParam)
+		status = &st
+	}
+
+	limit := 50
+	if l := r.URL.Query().Get("limit"); l != "" {
+		if parsed, err := strconv.Atoi(l); err == nil && parsed > 0 && parsed <= 100 {
+			limit = parsed
+		}
+	}
+
+	offset := 0
+	if o := r.URL.Query().Get("offset"); o != "" {
+		if parsed, err := strconv.Atoi(o); err == nil && parsed >= 0 {
+			offset = parsed
+		}
+	}
+
+	res, err := h.listTransfersUC.Execute(r.Context(), actor.Role, actor.Warehouses, warehouseID, status, limit, offset)
+	if err != nil {
+		response.Error(w, r, err)
+		return
+	}
+
+	response.JSON(w, http.StatusOK, res)
+}
+
+// RegisterCut procesa el corte atómico de una pieza en retazos más pequeños y merma opcional.
+// HTTP 201 Created para registros nuevos, HTTP 200 OK para replays idempotentes.
+func (h *InventoryHandler) RegisterCut(w http.ResponseWriter, r *http.Request) {
+	actor := middleware.ActorFromContext(r.Context())
+	if actor == nil {
+		response.Error(w, r, apperrors.New(apperrors.CodeUnauthenticated))
+		return
+	}
+
+	bodyBytes, err := io.ReadAll(r.Body)
+	if err != nil {
+		response.Error(w, r, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "error leyendo cuerpo de petición"))
+		return
+	}
+
+	var req RegisterCutRequest
+	if err := json.Unmarshal(bodyBytes, &req); err != nil {
+		response.Error(w, r, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "cuerpo de petición inválido"))
+		return
+	}
+
+	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if idempotencyKey == "" {
+		response.Error(w, r, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "cabecera Idempotency-Key es obligatoria"))
+		return
+	}
+	hash := sha256.Sum256(bodyBytes)
+	reqHash := hex.EncodeToString(hash[:])
+
+	var origVariantID uuid.UUID
+	if req.OriginalVariantID != nil && *req.OriginalVariantID != uuid.Nil {
+		origVariantID = *req.OriginalVariantID
+	} else if req.SourceVariantID != nil && *req.SourceVariantID != uuid.Nil {
+		origVariantID = *req.SourceVariantID
+	}
+
+	rawPieces := req.Pieces
+	if len(rawPieces) == 0 && len(req.Cuts) > 0 {
+		rawPieces = req.Cuts
+	}
+
+	pieces := make([]usecases.CutPieceInput, len(rawPieces))
+	for i, p := range rawPieces {
+		pieces[i] = usecases.CutPieceInput{
+			VariantID: p.VariantID,
+			Quantity:  p.Quantity,
+		}
+	}
+
+	var wasteReasonCode string
+	if req.WasteReasonCode != nil {
+		wasteReasonCode = *req.WasteReasonCode
+	}
+
+	res, err := h.cutUC.Execute(r.Context(), usecases.CutInput{
+		ActorID:           actor.UserID,
+		ActorRole:         actor.Role,
+		ActorWarehouseIDs: actor.Warehouses,
+		WarehouseID:       req.WarehouseID,
+		OriginalVariantID: origVariantID,
+		Pieces:            pieces,
+		WasteReasonID:     req.WasteReasonID,
+		WasteReasonCode:   wasteReasonCode,
+		WasteObservation:  req.WasteObservation,
+		Observations:      req.Observations,
+		IdempotencyKey:    idempotencyKey,
+		Endpoint:          r.URL.Path,
+		RequestHash:       reqHash,
+		IPAddress:         r.RemoteAddr,
+		UserAgent:         r.UserAgent(),
+	})
+	if err != nil {
+		response.Error(w, r, err)
+		return
+	}
+
+	status := http.StatusCreated
+	if res.Replayed {
+		status = http.StatusOK
+		w.Header().Set("X-Idempotent-Replay", "true")
+	}
+
+	response.JSON(w, status, CutResponse{
+		DocumentID:  res.DocumentID,
+		CutID:       res.CutID,
+		WarehouseID: res.WarehouseID,
+		HasWaste:    res.HasWaste,
+		WasteAmount: res.WasteAmount,
+		TotalPieces: res.TotalPieces,
+		CreatedAt:   res.CreatedAt,
+		IsReplay:    res.Replayed,
+	})
+}
+

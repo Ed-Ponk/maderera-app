@@ -814,8 +814,9 @@ func (t *pgxInventoryTxRepository) CreateMovementDocument(ctx context.Context, d
 	_, err := t.tx.Exec(ctx, `
 		INSERT INTO movement_documents (
 			id, warehouse_id, document_type, reason_id, entry_date,
-			supplier, reference_text, observations, reversal_of_id, user_id, created_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+			supplier, reference_text, observations, reversal_of_id, user_id,
+			cut_id, waste_reason_id, waste_observation, created_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 	`,
 		doc.ID,
 		doc.WarehouseID,
@@ -827,6 +828,9 @@ func (t *pgxInventoryTxRepository) CreateMovementDocument(ctx context.Context, d
 		doc.Observations,
 		doc.ReversalOfID,
 		doc.UserID,
+		doc.CutID,
+		doc.WasteReasonID,
+		doc.WasteObservation,
 		doc.CreatedAt,
 	)
 	if err != nil {
@@ -849,8 +853,8 @@ func (t *pgxInventoryTxRepository) CreateMovementLines(ctx context.Context, line
 		_, err := t.tx.Exec(ctx, `
 			INSERT INTO movement_lines (
 				id, document_id, variant_id, warehouse_id, quantity_delta,
-				is_unstocked_exit, reverses_line_id, created_at
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+				is_unstocked_exit, reverses_line_id, parent_line_id, source_entry_line_id, created_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		`,
 			l.ID,
 			l.DocumentID,
@@ -859,6 +863,8 @@ func (t *pgxInventoryTxRepository) CreateMovementLines(ctx context.Context, line
 			l.QuantityDelta,
 			l.IsUnstockedExit,
 			l.ReversesLineID,
+			l.ParentLineID,
+			l.SourceEntryLineID,
 			l.CreatedAt,
 		)
 		if err != nil {
@@ -983,4 +989,336 @@ func (t *pgxInventoryTxRepository) GetMovementLineForCosting(ctx context.Context
 		return nil, err
 	}
 	return &info, nil
+}
+
+// =============================================================================
+// TRANSFERENCIAS Y CORTES (FASE 5A)
+// =============================================================================
+
+func (r *pgxInventoryRepository) GetTransferByID(ctx context.Context, id uuid.UUID) (*domain.Transfer, error) {
+	var t domain.Transfer
+	var statusStr string
+	err := r.pool.QueryRow(ctx, `
+		SELECT id, origin_warehouse_id, destination_warehouse_id, status,
+		       dispatch_document_id, receive_document_id, cancel_document_id,
+		       created_by, received_by, cancelled_by,
+		       dispatched_at, received_at, cancelled_at
+		FROM transfers
+		WHERE id = $1
+	`, id).Scan(
+		&t.ID, &t.OriginWarehouseID, &t.DestinationWarehouseID, &statusStr,
+		&t.DispatchDocumentID, &t.ReceiveDocumentID, &t.CancelDocumentID,
+		&t.CreatedBy, &t.ReceivedBy, &t.CancelledBy,
+		&t.DispatchedAt, &t.ReceivedAt, &t.CancelledAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	t.Status = domain.TransferStatus(statusStr)
+
+	rows, err := r.pool.Query(ctx, `
+		SELECT tl.id, tl.transfer_id, tl.variant_id, tl.quantity_dispatched,
+		       tl.quantity_received, tl.difference_reason, tl.difference_observation,
+		       tl.source_movement_line_id, tl.created_at,
+		       mlc.unit_cost::text
+		FROM transfer_lines tl
+		LEFT JOIN movement_line_costs mlc ON mlc.line_id = tl.source_movement_line_id
+		WHERE tl.transfer_id = $1
+		ORDER BY tl.created_at ASC
+	`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var l domain.TransferLine
+		var diffReasonStr, diffObsStr, unitCostStr *string
+		if err := rows.Scan(
+			&l.ID, &l.TransferID, &l.VariantID, &l.QuantityDispatched,
+			&l.QuantityReceived, &diffReasonStr, &diffObsStr,
+			&l.SourceMovementLineID, &l.CreatedAt, &unitCostStr,
+		); err != nil {
+			return nil, err
+		}
+		if diffReasonStr != nil {
+			reason := domain.DifferenceReason(*diffReasonStr)
+			l.DifferenceReason = &reason
+		}
+		if diffObsStr != nil {
+			l.DifferenceObservation = *diffObsStr
+		}
+		l.UnitCost = unitCostStr
+		t.Lines = append(t.Lines, l)
+	}
+
+	return &t, rows.Err()
+}
+
+func (r *pgxInventoryRepository) ListTransfers(ctx context.Context, warehouseID *uuid.UUID, status *domain.TransferStatus, limit, offset int) ([]domain.Transfer, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	query := `
+		SELECT id, origin_warehouse_id, destination_warehouse_id, status,
+		       dispatch_document_id, receive_document_id, cancel_document_id,
+		       created_by, received_by, cancelled_by,
+		       dispatched_at, received_at, cancelled_at
+		FROM transfers
+		WHERE ($1::uuid IS NULL OR origin_warehouse_id = $1 OR destination_warehouse_id = $1)
+		  AND ($2::text IS NULL OR status = $2)
+		ORDER BY dispatched_at DESC
+		LIMIT $3 OFFSET $4
+	`
+	var statusParam *string
+	if status != nil {
+		s := string(*status)
+		statusParam = &s
+	}
+
+	rows, err := r.pool.Query(ctx, query, warehouseID, statusParam, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var transfers []domain.Transfer
+	for rows.Next() {
+		var t domain.Transfer
+		var statusStr string
+		if err := rows.Scan(
+			&t.ID, &t.OriginWarehouseID, &t.DestinationWarehouseID, &statusStr,
+			&t.DispatchDocumentID, &t.ReceiveDocumentID, &t.CancelDocumentID,
+			&t.CreatedBy, &t.ReceivedBy, &t.CancelledBy,
+			&t.DispatchedAt, &t.ReceivedAt, &t.CancelledAt,
+		); err != nil {
+			return nil, err
+		}
+		t.Status = domain.TransferStatus(statusStr)
+		transfers = append(transfers, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	for i := range transfers {
+		lRows, err := r.pool.Query(ctx, `
+			SELECT tl.id, tl.transfer_id, tl.variant_id, tl.quantity_dispatched,
+			       tl.quantity_received, tl.difference_reason, tl.difference_observation,
+			       tl.source_movement_line_id, tl.created_at,
+			       mlc.unit_cost::text
+			FROM transfer_lines tl
+			LEFT JOIN movement_line_costs mlc ON mlc.line_id = tl.source_movement_line_id
+			WHERE tl.transfer_id = $1
+			ORDER BY tl.created_at ASC
+		`, transfers[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		for lRows.Next() {
+			var l domain.TransferLine
+			var diffReasonStr, diffObsStr, unitCostStr *string
+			if err := lRows.Scan(
+				&l.ID, &l.TransferID, &l.VariantID, &l.QuantityDispatched,
+				&l.QuantityReceived, &diffReasonStr, &diffObsStr,
+				&l.SourceMovementLineID, &l.CreatedAt, &unitCostStr,
+			); err != nil {
+				lRows.Close()
+				return nil, err
+			}
+			if diffReasonStr != nil {
+				reason := domain.DifferenceReason(*diffReasonStr)
+				l.DifferenceReason = &reason
+			}
+			if diffObsStr != nil {
+				l.DifferenceObservation = *diffObsStr
+			}
+			l.UnitCost = unitCostStr
+			transfers[i].Lines = append(transfers[i].Lines, l)
+		}
+		lRows.Close()
+	}
+
+	return transfers, nil
+}
+
+func (r *pgxInventoryRepository) GetVariantForCut(ctx context.Context, variantID uuid.UUID) (*domain.CutPiece, error) {
+	var typeID string
+	var attrsRaw []byte
+	err := r.pool.QueryRow(ctx, `
+		SELECT product_type_id, attributes
+		FROM variants
+		WHERE id = $1 AND is_active = true
+	`, variantID).Scan(&typeID, &attrsRaw)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+
+	var attrsMap map[string]any
+	if err := json.Unmarshal(attrsRaw, &attrsMap); err != nil {
+		return nil, fmt.Errorf("error deserializando atributos de variante %s: %w", variantID, err)
+	}
+
+	stringAttrs := make(map[string]string, len(attrsMap))
+	for k, v := range attrsMap {
+		stringAttrs[k] = fmt.Sprintf("%v", v)
+	}
+
+	return &domain.CutPiece{
+		VariantID:       variantID,
+		ProductTypeCode: typeID,
+		Attributes:      stringAttrs,
+	}, nil
+}
+
+func (t *pgxInventoryTxRepository) CreateTransfer(ctx context.Context, tr *domain.Transfer) error {
+	_, err := t.tx.Exec(ctx, `
+		INSERT INTO transfers (
+			id, origin_warehouse_id, destination_warehouse_id, status,
+			dispatch_document_id, created_by, dispatched_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7)
+	`, tr.ID, tr.OriginWarehouseID, tr.DestinationWarehouseID, string(tr.Status),
+		tr.DispatchDocumentID, tr.CreatedBy, tr.DispatchedAt)
+	if err != nil {
+		return err
+	}
+
+	for _, l := range tr.Lines {
+		_, err := t.tx.Exec(ctx, `
+			INSERT INTO transfer_lines (
+				id, transfer_id, variant_id, quantity_dispatched,
+				source_movement_line_id, created_at
+			) VALUES ($1, $2, $3, $4, $5, $6)
+		`, l.ID, l.TransferID, l.VariantID, l.QuantityDispatched, l.SourceMovementLineID, l.CreatedAt)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *pgxInventoryTxRepository) GetTransferForUpdate(ctx context.Context, id uuid.UUID) (*domain.Transfer, error) {
+	var tr domain.Transfer
+	var statusStr string
+	err := t.tx.QueryRow(ctx, `
+		SELECT id, origin_warehouse_id, destination_warehouse_id, status,
+		       dispatch_document_id, receive_document_id, cancel_document_id,
+		       created_by, received_by, cancelled_by,
+		       dispatched_at, received_at, cancelled_at
+		FROM transfers
+		WHERE id = $1
+		FOR UPDATE
+	`, id).Scan(
+		&tr.ID, &tr.OriginWarehouseID, &tr.DestinationWarehouseID, &statusStr,
+		&tr.DispatchDocumentID, &tr.ReceiveDocumentID, &tr.CancelDocumentID,
+		&tr.CreatedBy, &tr.ReceivedBy, &tr.CancelledBy,
+		&tr.DispatchedAt, &tr.ReceivedAt, &tr.CancelledAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	tr.Status = domain.TransferStatus(statusStr)
+
+	rows, err := t.tx.Query(ctx, `
+		SELECT id, transfer_id, variant_id, quantity_dispatched,
+		       quantity_received, difference_reason, difference_observation,
+		       source_movement_line_id, created_at
+		FROM transfer_lines
+		WHERE transfer_id = $1
+		ORDER BY created_at ASC
+	`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var l domain.TransferLine
+		var diffReasonStr, diffObsStr *string
+		if err := rows.Scan(
+			&l.ID, &l.TransferID, &l.VariantID, &l.QuantityDispatched,
+			&l.QuantityReceived, &diffReasonStr, &diffObsStr,
+			&l.SourceMovementLineID, &l.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		if diffReasonStr != nil {
+			reason := domain.DifferenceReason(*diffReasonStr)
+			l.DifferenceReason = &reason
+		}
+		if diffObsStr != nil {
+			l.DifferenceObservation = *diffObsStr
+		}
+		tr.Lines = append(tr.Lines, l)
+	}
+
+	return &tr, rows.Err()
+}
+
+func (t *pgxInventoryTxRepository) UpdateTransferStatus(ctx context.Context, id uuid.UUID, status domain.TransferStatus, docID *uuid.UUID, userID uuid.UUID, timestamp time.Time) error {
+	if status == domain.TransferStatusRecibida {
+		_, err := t.tx.Exec(ctx, `
+			UPDATE transfers
+			SET status = $2, receive_document_id = $3, received_by = $4, received_at = $5
+			WHERE id = $1
+		`, id, string(status), docID, userID, timestamp)
+		return err
+	}
+	if status == domain.TransferStatusAnulada {
+		_, err := t.tx.Exec(ctx, `
+			UPDATE transfers
+			SET status = $2, cancel_document_id = $3, cancelled_by = $4, cancelled_at = $5
+			WHERE id = $1
+		`, id, string(status), docID, userID, timestamp)
+		return err
+	}
+	_, err := t.tx.Exec(ctx, `UPDATE transfers SET status = $2 WHERE id = $1`, id, string(status))
+	return err
+}
+
+func (t *pgxInventoryTxRepository) UpdateTransferLinesReceived(ctx context.Context, transferID uuid.UUID, lines []domain.TransferLine) error {
+	for _, l := range lines {
+		var diffReasonStr *string
+		if l.DifferenceReason != nil {
+			s := string(*l.DifferenceReason)
+			diffReasonStr = &s
+		}
+		_, err := t.tx.Exec(ctx, `
+			UPDATE transfer_lines
+			SET quantity_received = $3, difference_reason = $4, difference_observation = $5
+			WHERE transfer_id = $1 AND variant_id = $2
+		`, transferID, l.VariantID, l.QuantityReceived, diffReasonStr, l.DifferenceObservation)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *pgxInventoryTxRepository) GetLatestIngressMovementLine(ctx context.Context, warehouseID, variantID uuid.UUID) (*uuid.UUID, error) {
+	var lineID uuid.UUID
+	err := t.tx.QueryRow(ctx, `
+		SELECT ml.id
+		FROM movement_lines ml
+		JOIN movement_documents md ON md.id = ml.document_id
+		WHERE ml.warehouse_id = $1 AND ml.variant_id = $2 AND ml.quantity_delta > 0
+		ORDER BY ml.seq DESC
+		LIMIT 1
+	`, warehouseID, variantID).Scan(&lineID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &lineID, nil
 }

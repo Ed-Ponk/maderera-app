@@ -37,4 +37,8 @@ const (
 	CodeCostCompletionForbidden     Code = "cost_completion_forbidden"
 	CodeCostNotCompletable         Code = "cost_not_completable"
 	CodeInvalidUnitCost            Code = "invalid_unit_cost"
+	CodeCannotCancelReceivedTransfer Code = "cannot_cancel_received_transfer"
+	CodeInvalidTransition          Code = "invalid_transition"
+	CodeCutVolumeExceeded          Code = "cut_volume_exceeded"
+	CodeSameWarehouseTransfer      Code = "same_warehouse_transfer"
 )
