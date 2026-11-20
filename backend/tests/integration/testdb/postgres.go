@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -16,10 +17,11 @@ import (
 )
 
 type TestDatabase struct {
-	Container            *tcpostgres.PostgresContainer
-	DatabaseURLMigrator  string
-	DatabaseURLApp       string
-	Port                 string
+	Container           *tcpostgres.PostgresContainer
+	DatabaseURLMigrator string
+	DatabaseURLApp      string
+	Port                string
+	Pool                *pgxpool.Pool
 }
 
 func SetupPostgres(ctx context.Context) (*TestDatabase, error) {
@@ -31,7 +33,8 @@ func SetupPostgres(ctx context.Context) (*TestDatabase, error) {
 		testcontainers.WithWaitStrategy(
 			wait.ForLog("database system is ready to accept connections").
 				WithOccurrence(2).
-				WithStartupTimeout(60*time.Second)),
+				WithStartupTimeout(90*time.Second),
+		),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("error al iniciar contenedor postgres: %w", err)
@@ -42,25 +45,24 @@ func SetupPostgres(ctx context.Context) (*TestDatabase, error) {
 		return nil, fmt.Errorf("error obteniendo connection string: %w", err)
 	}
 
-	// 1. Inicializar extensiones y roles
-	dbRoot, err := sql.Open("pgx", rootConnStr)
-	if err != nil {
-		return nil, fmt.Errorf("error conectando como root: %w", err)
+	// 1. Inicializar extensiones y roles con reintentos limpios
+	var dbRoot *sql.DB
+	var pingErr error
+	for attempt := 0; attempt < 180; attempt++ {
+		dbRoot, err = sql.Open("pgx", rootConnStr)
+		if err == nil {
+			pingErr = dbRoot.PingContext(ctx)
+			if pingErr == nil {
+				break
+			}
+			dbRoot.Close()
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if pingErr != nil || dbRoot == nil {
+		return nil, fmt.Errorf("error alcanzando contenedor postgres tras reintentos (root ping): %w", pingErr)
 	}
 	defer dbRoot.Close()
-
-	// Esperar que el puerto mapeado de Docker esté receptivo
-	var pingErr error
-	for attempt := 0; attempt < 20; attempt++ {
-		pingErr = dbRoot.PingContext(ctx)
-		if pingErr == nil {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if pingErr != nil {
-		return nil, fmt.Errorf("error alcanzando contenedor postgres tras reintentos: %w", pingErr)
-	}
 
 	initSQL := `
 		CREATE EXTENSION IF NOT EXISTS btree_gist;
@@ -95,10 +97,35 @@ func SetupPostgres(ctx context.Context) (*TestDatabase, error) {
 		return nil, fmt.Errorf("error al correr migraciones con migrator: %w", err)
 	}
 
+	// 3. Crear pool para maderera_app y verificar disponibilidad real con ping antes de devolverlo
+	poolCfg, err := pgxpool.ParseConfig(appConnStr)
+	if err != nil {
+		return nil, fmt.Errorf("error parseando configuracion de app pool: %w", err)
+	}
+	poolCfg.MaxConns = 25
+	poolCfg.MinConns = 2
+
+	var appPool *pgxpool.Pool
+	for attempt := 0; attempt < 180; attempt++ {
+		appPool, err = pgxpool.NewWithConfig(ctx, poolCfg)
+		if err == nil {
+			pingErr = appPool.Ping(ctx)
+			if pingErr == nil {
+				break
+			}
+			appPool.Close()
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if pingErr != nil || appPool == nil {
+		return nil, fmt.Errorf("error alcanzando contenedor postgres tras reintentos (app pool ping): %w", pingErr)
+	}
+
 	return &TestDatabase{
 		Container:           pgContainer,
 		DatabaseURLMigrator: migratorConnStr,
 		DatabaseURLApp:      appConnStr,
 		Port:                mappedPort.Port(),
+		Pool:                appPool,
 	}, nil
 }

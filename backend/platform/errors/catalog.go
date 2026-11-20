@@ -124,6 +124,26 @@ var catalog = map[Code]ErrorDefinition{
 		HTTPStatus: http.StatusConflict,
 		Message:    "No se puede desactivar un tipo de producto con productos activos asociados.",
 	},
+	CodeUnitCostNotAllowed: {
+		HTTPStatus: http.StatusUnprocessableEntity,
+		Message:    "El rol encargado de almacén no puede registrar costos. La solicitud de ingreso ha sido rechazada en su totalidad; omita el costo para registrar el ingreso físico.",
+	},
+	CodeCostAlreadyCompleted: {
+		HTTPStatus: http.StatusConflict,
+		Message:    "La línea de movimiento ya cuenta con un costo registrado.",
+	},
+	CodeCostCompletionForbidden: {
+		HTTPStatus: http.StatusForbidden,
+		Message:    "No tienes autorización para completar costos.",
+	},
+	CodeCostNotCompletable: {
+		HTTPStatus: http.StatusUnprocessableEntity,
+		Message:    "Esta línea no tiene un costo pendiente que se pueda completar.",
+	},
+	CodeInvalidUnitCost: {
+		HTTPStatus: http.StatusBadRequest,
+		Message:    "El formato del costo unitario es inválido (debe ser numérico mayor o igual a cero, con un máximo de 4 decimales y sin notación científica).",
+	},
 }
 
 func New(code Code) *DomainError {

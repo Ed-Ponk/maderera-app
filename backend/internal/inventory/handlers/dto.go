@@ -7,10 +7,11 @@ import (
 )
 
 // IngressLineItemRequest representa una línea dentro de la solicitud de ingreso.
-// Prohibición estricta: NO contiene campos de costo unitario ni total.
+// unit_cost es opcional para Dueño/Admin y prohibido para Encargado.
 type IngressLineItemRequest struct {
 	VariantID uuid.UUID `json:"variant_id"`
 	Quantity  int       `json:"quantity"`
+	UnitCost  *string   `json:"unit_cost,omitempty"`
 }
 
 // RegisterIngressRequest encapsula el payload para registrar un nuevo ingreso de mercadería.
@@ -76,4 +77,55 @@ type ReconciliationResponse struct {
 	TotalDiscrepancies int         `json:"total_discrepancies"`
 	AlertsEmitted      int         `json:"alerts_emitted"`
 	Discrepancies      interface{} `json:"discrepancies"`
+}
+
+// CompleteCostRequest encapsula el payload para registrar el costo unitario de una línea.
+type CompleteCostRequest struct {
+	UnitCost string `json:"unit_cost"`
+}
+
+// CompleteCostResponse representa la respuesta exitosa tras costear una línea.
+type CompleteCostResponse struct {
+	LineID    uuid.UUID `json:"line_id"`
+	UnitCost  string    `json:"unit_cost"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// PendingCostItemResponse representa una línea pendiente de valorización.
+type PendingCostItemResponse struct {
+	Seq             int64     `json:"seq"`
+	LineID          uuid.UUID `json:"line_id"`
+	DocumentID      uuid.UUID `json:"document_id"`
+	WarehouseID     uuid.UUID `json:"warehouse_id"`
+	VariantID       uuid.UUID `json:"variant_id"`
+	ProductName     string    `json:"product_name"`
+	CanonicalKey    string    `json:"canonical_key"`
+	Quantity        int       `json:"quantity"`
+	ReferenceText   string    `json:"reference_text,omitempty"`
+	Supplier        string    `json:"supplier,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+	CreatedByUserID uuid.UUID `json:"created_by_user_id"`
+}
+
+// ListPendingCostsResponse encapsula la lista paginada de costos pendientes.
+type ListPendingCostsResponse struct {
+	Items      []PendingCostItemResponse `json:"items"`
+	NextCursor *int64                    `json:"next_cursor,omitempty"`
+}
+
+// UnregularizedItemResponse representa un saldo negativo que requiere regularización.
+type UnregularizedItemResponse struct {
+	WarehouseID      uuid.UUID  `json:"warehouse_id"`
+	WarehouseName    string     `json:"warehouse_name"`
+	VariantID        uuid.UUID  `json:"variant_id"`
+	ProductName      string     `json:"product_name"`
+	CanonicalKey     string     `json:"canonical_key"`
+	CurrentStock     int        `json:"current_stock"`
+	LastExitDate     *time.Time `json:"last_exit_date,omitempty"`
+	LastObservations *string    `json:"last_observations,omitempty"`
+}
+
+// ListUnregularizedResponse encapsula la lista de saldos negativos.
+type ListUnregularizedResponse struct {
+	Items []UnregularizedItemResponse `json:"items"`
 }

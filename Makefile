@@ -12,6 +12,19 @@ ifneq (,$(wildcard /home/linuxbrew/.linuxbrew/bin/go))
     export PATH := /home/linuxbrew/.linuxbrew/bin:$(PATH)
 endif
 
+# Paralelismo de paquetes en go test (-p N).
+# Hipótesis operativa no demostrada: en local (WSL2 con Docker Desktop) se fija en 1 por defecto
+# para reducir la contención y churn de puertos efímeros en la pila de red virtual NAT.
+# En CI se ejecuta libre (sin -p) por defecto para aprovechar concurrencia multinúcleo.
+ifeq ($(CI),true)
+    GO_TEST_PKG_PARALLEL ?=
+else ifeq ($(CI),1)
+    GO_TEST_PKG_PARALLEL ?=
+else
+    GO_TEST_PKG_PARALLEL ?= 1
+endif
+GO_TEST_PARALLEL_FLAG = $(if $(GO_TEST_PKG_PARALLEL),-p $(GO_TEST_PKG_PARALLEL),)
+
 COMPOSE = docker compose --env-file $(ENV_FILE) -f deploy/compose.dev.yml
 WITH_ENV = set -a; [ -f $(ENV_FILE) ] && . ./$(ENV_FILE); set +a;
 
@@ -94,7 +107,7 @@ test: check-env check-docker
 	@echo "==> Ejecutando pruebas de Backend..."
 	@set -o pipefail; \
 	TMP_LOG=$$(mktemp); \
-	$(WITH_ENV) cd backend && go test -v -count=1 -race ./... 2>&1 | tee "$$TMP_LOG"; \
+	$(WITH_ENV) cd backend && go test -v -count=1 -race $(GO_TEST_PARALLEL_FLAG) ./... 2>&1 | tee "$$TMP_LOG"; \
 	GO_EXIT=$$?; \
 	PASS_COUNT=$$(grep -c -E "^[[:space:]]*--- PASS:" "$$TMP_LOG" || true); \
 	FAIL_COUNT=$$(grep -c -E "^[[:space:]]*--- FAIL:" "$$TMP_LOG" || true); \

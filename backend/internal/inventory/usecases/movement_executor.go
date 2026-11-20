@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"strings"
 	"time"
 
@@ -46,6 +47,7 @@ type MovementLineExecutionInput struct {
 	VariantID      uuid.UUID
 	QuantityDelta  int
 	ReversesLineID *uuid.UUID
+	UnitCost       *big.Rat
 }
 
 type MovementHookParams struct {
@@ -257,6 +259,25 @@ func (e *MovementExecutor) Execute(ctx context.Context, input MovementExecutionI
 		// 8.8 Persistencia de líneas de movimiento
 		if err := txRepo.CreateMovementLines(ctx, domainLines); err != nil {
 			return err
+		}
+
+		// 8.8.1 Persistencia de costos de adquisición asociados
+		var lineCosts []domain.MovementLineCost
+		for i, l := range input.Lines {
+			if l.UnitCost != nil {
+				lineCosts = append(lineCosts, domain.MovementLineCost{
+					ID:           uuid.New(),
+					LineID:       domainLines[i].ID,
+					UnitCost:     l.UnitCost,
+					RegisteredBy: input.ActorID,
+					CreatedAt:    now,
+				})
+			}
+		}
+		if len(lineCosts) > 0 {
+			if err := txRepo.CreateMovementLineCosts(ctx, lineCosts); err != nil {
+				return err
+			}
 		}
 
 		// 8.9 Auditoría (propaga cualquier error)

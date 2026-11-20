@@ -42,9 +42,13 @@ func TestHealthEndpoint_Integration(t *testing.T) {
 		_ = testDB.Container.Terminate(ctx)
 	}()
 
-	pool, err := pgxpool.New(ctx, testDB.DatabaseURLApp)
-	if err != nil {
-		t.Fatalf("error conectando a postgres como maderera_app: %v", err)
+	pool := testDB.Pool
+	if pool == nil {
+		var err error
+		pool, err = pgxpool.New(ctx, testDB.DatabaseURLApp)
+		if err != nil {
+			t.Fatalf("error conectando a postgres como maderera_app: %v", err)
+		}
 	}
 	defer pool.Close()
 

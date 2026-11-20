@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
 	"maderera/backend/internal/inventory/usecases"
@@ -28,6 +29,9 @@ type InventoryHandler struct {
 	getConsolidatedStockUC *usecases.GetConsolidatedStockUseCase
 	getKardexUC            *usecases.GetKardexUseCase
 	listAdjustmentsUC      *usecases.ListAdjustmentsUseCase
+	completeCostUC         *usecases.CompleteMovementLineCostUseCase
+	getPendingCostsUC      *usecases.GetPendingCostsUseCase
+	getUnregularizedStockUC *usecases.GetUnregularizedStockUseCase
 }
 
 func NewInventoryHandler(
@@ -40,6 +44,9 @@ func NewInventoryHandler(
 	getConsolidatedStockUC *usecases.GetConsolidatedStockUseCase,
 	getKardexUC *usecases.GetKardexUseCase,
 	listAdjustmentsUC *usecases.ListAdjustmentsUseCase,
+	completeCostUC *usecases.CompleteMovementLineCostUseCase,
+	getPendingCostsUC *usecases.GetPendingCostsUseCase,
+	getUnregularizedStockUC *usecases.GetUnregularizedStockUseCase,
 ) *InventoryHandler {
 	return &InventoryHandler{
 		ingressUC:              ingressUC,
@@ -51,6 +58,9 @@ func NewInventoryHandler(
 		getConsolidatedStockUC: getConsolidatedStockUC,
 		getKardexUC:            getKardexUC,
 		listAdjustmentsUC:      listAdjustmentsUC,
+		completeCostUC:         completeCostUC,
+		getPendingCostsUC:      getPendingCostsUC,
+		getUnregularizedStockUC: getUnregularizedStockUC,
 	}
 }
 
@@ -85,6 +95,7 @@ func (h *InventoryHandler) RegisterIngress(w http.ResponseWriter, r *http.Reques
 		lines[i] = usecases.LineItemInput{
 			VariantID: l.VariantID,
 			Quantity:  l.Quantity,
+			UnitCost:  l.UnitCost,
 		}
 	}
 
@@ -539,4 +550,189 @@ func (h *InventoryHandler) ListAdjustments(w http.ResponseWriter, r *http.Reques
 	}
 
 	response.JSON(w, http.StatusOK, res)
+}
+
+// CompleteMovementLineCost permite a Dueño y Administrativo registrar el costo unitario de una línea de ingreso.
+func (h *InventoryHandler) CompleteMovementLineCost(w http.ResponseWriter, r *http.Request) {
+	actor := middleware.ActorFromContext(r.Context())
+	if actor == nil {
+		response.Error(w, r, apperrors.New(apperrors.CodeUnauthenticated))
+		return
+	}
+
+	lineIDStr := chi.URLParam(r, "line_id")
+	lineID, err := uuid.Parse(lineIDStr)
+	if err != nil {
+		response.Error(w, r, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "identificador de línea inválido"))
+		return
+	}
+
+	bodyBytes, err := io.ReadAll(r.Body)
+	if err != nil {
+		response.Error(w, r, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "error leyendo cuerpo de petición"))
+		return
+	}
+
+	var req CompleteCostRequest
+	if err := json.Unmarshal(bodyBytes, &req); err != nil {
+		response.Error(w, r, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "cuerpo de petición inválido"))
+		return
+	}
+
+	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if idempotencyKey == "" {
+		response.Error(w, r, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "cabecera Idempotency-Key es obligatoria"))
+		return
+	}
+	hash := sha256.Sum256(bodyBytes)
+	reqHash := hex.EncodeToString(hash[:])
+
+	res, err := h.completeCostUC.Execute(r.Context(), usecases.CompleteMovementLineCostInput{
+		ActorID:           actor.UserID,
+		ActorRole:         actor.Role,
+		ActorWarehouseIDs: actor.Warehouses,
+		LineID:            lineID,
+		UnitCost:          req.UnitCost,
+		IdempotencyKey:    idempotencyKey,
+		Endpoint:          r.URL.Path,
+		RequestHash:       reqHash,
+		IPAddress:         r.RemoteAddr,
+		UserAgent:         r.UserAgent(),
+	})
+	if err != nil {
+		response.Error(w, r, err)
+		return
+	}
+
+	if res.Replayed {
+		w.Header().Set("X-Idempotent-Replay", "true")
+	}
+
+	response.JSON(w, http.StatusOK, CompleteCostResponse{
+		LineID:    res.LineID,
+		UnitCost:  res.UnitCost,
+		CreatedAt: res.CreatedAt,
+	})
+}
+
+// GetPendingCosts devuelve la lista paginada por cursor de líneas de ingreso pendientes de costear.
+func (h *InventoryHandler) GetPendingCosts(w http.ResponseWriter, r *http.Request) {
+	actor := middleware.ActorFromContext(r.Context())
+	if actor == nil {
+		response.Error(w, r, apperrors.New(apperrors.CodeUnauthenticated))
+		return
+	}
+
+	var warehouseID *uuid.UUID
+	whParam := strings.TrimSpace(r.URL.Query().Get("warehouse_id"))
+	if whParam != "" {
+		parsed, err := uuid.Parse(whParam)
+		if err != nil {
+			response.Error(w, r, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "warehouse_id inválido"))
+			return
+		}
+		warehouseID = &parsed
+	}
+
+	var cursorSeq int64
+	if cursorParam := strings.TrimSpace(r.URL.Query().Get("cursor")); cursorParam != "" {
+		val, err := strconv.ParseInt(cursorParam, 10, 64)
+		if err != nil {
+			response.Error(w, r, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "cursor inválido"))
+			return
+		}
+		cursorSeq = val
+	}
+
+	limit := 50
+	if limStr := strings.TrimSpace(r.URL.Query().Get("limit")); limStr != "" {
+		if val, err := strconv.Atoi(limStr); err == nil && val > 0 {
+			limit = val
+		}
+	}
+
+	res, err := h.getPendingCostsUC.Execute(r.Context(), usecases.GetPendingCostsInput{
+		ActorID:           actor.UserID,
+		ActorRole:         actor.Role,
+		ActorWarehouseIDs: actor.Warehouses,
+		WarehouseID:       warehouseID,
+		CursorSeq:         cursorSeq,
+		Limit:             limit,
+	})
+	if err != nil {
+		response.Error(w, r, err)
+		return
+	}
+
+	items := make([]PendingCostItemResponse, len(res.Items))
+	for i, it := range res.Items {
+		items[i] = PendingCostItemResponse{
+			Seq:             it.Seq,
+			LineID:          it.LineID,
+			DocumentID:      it.DocumentID,
+			WarehouseID:     it.WarehouseID,
+			VariantID:       it.VariantID,
+			ProductName:     it.ProductName,
+			CanonicalKey:    it.CanonicalKey,
+			Quantity:        it.Quantity,
+			ReferenceText:   it.ReferenceText,
+			Supplier:        it.Supplier,
+			CreatedAt:       it.CreatedAt,
+			CreatedByUserID: it.CreatedByUserID,
+		}
+	}
+
+	response.JSON(w, http.StatusOK, ListPendingCostsResponse{
+		Items:      items,
+		NextCursor: res.NextCursor,
+	})
+}
+
+// GetUnregularizedStock devuelve la lista de partidas con saldo negativo que requieren regularización.
+func (h *InventoryHandler) GetUnregularizedStock(w http.ResponseWriter, r *http.Request) {
+	actor := middleware.ActorFromContext(r.Context())
+	if actor == nil {
+		response.Error(w, r, apperrors.New(apperrors.CodeUnauthenticated))
+		return
+	}
+
+	var warehouseID *uuid.UUID
+	whParam := strings.TrimSpace(r.URL.Query().Get("warehouse_id"))
+	if whParam != "" {
+		parsed, err := uuid.Parse(whParam)
+		if err != nil {
+			response.Error(w, r, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "warehouse_id inválido"))
+			return
+		}
+		warehouseID = &parsed
+	}
+
+	res, err := h.getUnregularizedStockUC.Execute(r.Context(), usecases.GetUnregularizedStockInput{
+		ActorID:           actor.UserID,
+		ActorRole:         actor.Role,
+		ActorWarehouseIDs: actor.Warehouses,
+		WarehouseID:       warehouseID,
+	})
+	if err != nil {
+		response.Error(w, r, err)
+		return
+	}
+
+	items := make([]UnregularizedItemResponse, len(res.Items))
+	for i, it := range res.Items {
+		items[i] = UnregularizedItemResponse{
+			WarehouseID:      it.WarehouseID,
+			WarehouseName:    it.WarehouseName,
+			VariantID:        it.VariantID,
+			ProductName:      it.ProductName,
+			CanonicalKey:     it.CanonicalKey,
+			CurrentStock:     it.CurrentStock,
+			LastExitDate:     it.LastExitDate,
+			LastObservations: it.LastObservations,
+		}
+	}
+
+	response.JSON(w, http.StatusOK, ListUnregularizedResponse{
+		Items: items,
+	})
 }

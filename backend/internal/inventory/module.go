@@ -35,6 +35,9 @@ func New(pool *pgxpool.Pool, cfg *config.Config, clk clock.Clock) *Module {
 	getConsolidatedStockUC := usecases.NewGetConsolidatedStockUseCase(repo)
 	getKardexUC := usecases.NewGetKardexUseCase(repo)
 	listAdjustmentsUC := usecases.NewListAdjustmentsUseCase(repo)
+	completeCostUC := usecases.NewCompleteMovementLineCostUseCase(repo, clk)
+	getPendingCostsUC := usecases.NewGetPendingCostsUseCase(repo)
+	getUnregularizedStockUC := usecases.NewGetUnregularizedStockUseCase(repo)
 
 	handler := handlers.NewInventoryHandler(
 		ingressUC,
@@ -46,6 +49,9 @@ func New(pool *pgxpool.Pool, cfg *config.Config, clk clock.Clock) *Module {
 		getConsolidatedStockUC,
 		getKardexUC,
 		listAdjustmentsUC,
+		completeCostUC,
+		getPendingCostsUC,
+		getUnregularizedStockUC,
 	)
 
 	return &Module{
@@ -107,6 +113,14 @@ func (m *Module) RegisterRoutes(r chi.Router, authMW, pwdMW func(http.Handler) h
 		invRouter.Group(func(recRouter chi.Router) {
 			recRouter.Use(canReconcileMW)
 			recRouter.Post("/reconciliation", m.Handler.RunReconciliation)
+		})
+
+		// Costos y partidas por regularizar (Dueño y Administrativo)
+		invRouter.Group(func(costRouter chi.Router) {
+			costRouter.Use(canReconcileMW)
+			costRouter.Get("/pending-costs", m.Handler.GetPendingCosts)
+			costRouter.Post("/movement-lines/{line_id}/cost", m.Handler.CompleteMovementLineCost)
+			costRouter.Get("/unregularized", m.Handler.GetUnregularizedStock)
 		})
 	})
 }

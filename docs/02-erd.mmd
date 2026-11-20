@@ -183,13 +183,20 @@ erDiagram
         uuid variant_id FK "not null; variants(id)"
         text direction "not null; check in entrada, salida"
         integer quantity "not null; check > 0; unidad base de stock (pieza o plancha)"
-        numeric unit_cost "check >= 0; en product_types.price_unit; solo entrada; obligatorio en ingreso de Dueno/Administrativo; opcional en apertura (si NULL, completable una vez en vista 'Apertura sin costo'); NULL en ingreso de Encargado = costo pendiente; opcional en ajuste/corte; en recepcion se resuelve por referencia"
         uuid source_entry_line_id FK "movement_lines(id); referencia de costo al ingreso original en transferencias"
         uuid reason_id FK "movement_reasons(id)"
         text observation "obligatoria si is_below_zero"
         boolean is_below_zero "not null default false"
         uuid parent_line_id FK "movement_lines(id); salida original del corte"
         uuid reversal_of_line_id FK "movement_lines(id); linea original del inverso"
+    }
+
+    MOVEMENT_LINE_COSTS {
+        uuid id PK
+        uuid line_id FK "not null; unique; movement_lines(id); solo lineas de ingreso"
+        numeric unit_cost "not null; check >= 0; max 4 decimales; en product_types.price_unit"
+        uuid registered_by FK "not null; users(id)"
+        timestamptz created_at "not null default now()"
     }
 
     MOVEMENT_LINE_COST_ADJUSTMENTS {
@@ -366,6 +373,8 @@ erDiagram
     MOVEMENT_LINES ||--o| MOVEMENT_LINES : "reversal_of_line_id"
     MOVEMENT_LINES ||--o{ MOVEMENT_LINES : "source_entry_line_id"
     MOVEMENT_DOCUMENTS ||--o| MOVEMENT_DOCUMENTS : "reversal_of_document_id"
+    MOVEMENT_LINES ||--o| MOVEMENT_LINE_COSTS : "line_id"
+    USERS ||--o{ MOVEMENT_LINE_COSTS : "registered_by"
     MOVEMENT_LINES ||--o{ MOVEMENT_LINE_COST_ADJUSTMENTS : "movement_line_id"
     USERS ||--o{ MOVEMENT_LINE_COST_ADJUSTMENTS : "created_by"
 

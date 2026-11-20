@@ -421,6 +421,179 @@ func (r *pgxInventoryRepository) ListAdjustments(ctx context.Context, warehouseI
 	return adjustments, lineRows.Err()
 }
 
+func (r *pgxInventoryRepository) GetPendingCosts(ctx context.Context, warehouseID *uuid.UUID, allowedWarehouseIDs []uuid.UUID, cursorSeq int64, limit int) ([]domain.PendingCostItem, *int64, error) {
+	query := `
+		SELECT ml.seq, ml.id AS line_id, ml.variant_id, ml.warehouse_id, 
+		       ml.quantity_delta, ml.created_at,
+		       md.id AS document_id, COALESCE(md.reference_text, '') AS reference_text, 
+		       COALESCE(md.supplier, '') AS supplier, md.user_id AS created_by_user_id,
+		       p.name AS product_name, v.canonical_key
+		FROM movement_lines ml
+		JOIN movement_documents md ON md.id = ml.document_id
+		JOIN variants v ON v.id = ml.variant_id
+		JOIN products p ON p.id = v.product_id
+		LEFT JOIN movement_line_costs mlc ON mlc.line_id = ml.id
+		WHERE md.document_type = 'ingreso'
+		  AND NOT EXISTS (SELECT 1 FROM movement_documents rev WHERE rev.reversal_of_id = md.id)
+		  AND mlc.line_id IS NULL
+	`
+	args := []any{}
+	argIdx := 1
+
+	if warehouseID != nil {
+		query += fmt.Sprintf(" AND ml.warehouse_id = $%d", argIdx)
+		args = append(args, *warehouseID)
+		argIdx++
+	} else if len(allowedWarehouseIDs) > 0 {
+		query += fmt.Sprintf(" AND ml.warehouse_id = ANY($%d)", argIdx)
+		args = append(args, allowedWarehouseIDs)
+		argIdx++
+	}
+
+	if cursorSeq > 0 {
+		query += fmt.Sprintf(" AND ml.seq > $%d", argIdx)
+		args = append(args, cursorSeq)
+		argIdx++
+	}
+
+	query += fmt.Sprintf(" ORDER BY ml.seq ASC LIMIT $%d", argIdx)
+	args = append(args, limit)
+
+	rows, err := r.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+
+	var items []domain.PendingCostItem
+	for rows.Next() {
+		var item domain.PendingCostItem
+		err := rows.Scan(
+			&item.Seq,
+			&item.LineID,
+			&item.VariantID,
+			&item.WarehouseID,
+			&item.QuantityDelta,
+			&item.CreatedAt,
+			&item.DocumentID,
+			&item.ReferenceText,
+			&item.Supplier,
+			&item.CreatedByUserID,
+			&item.ProductName,
+			&item.CanonicalKey,
+		)
+		if err != nil {
+			return nil, nil, err
+		}
+		items = append(items, item)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+
+	var nextCursor *int64
+	if len(items) == limit && len(items) > 0 {
+		lastSeq := items[len(items)-1].Seq
+		nextCursor = &lastSeq
+	}
+
+	return items, nextCursor, nil
+}
+
+func (r *pgxInventoryRepository) GetUnregularizedStock(ctx context.Context, warehouseID *uuid.UUID, allowedWarehouseIDs []uuid.UUID) ([]domain.UnregularizedStockItem, error) {
+	query := `
+		SELECT sb.warehouse_id, w.name AS warehouse_name, sb.variant_id,
+		       p.name AS product_name, v.canonical_key, sb.current_stock,
+		       last_exit.created_at AS last_exit_date,
+		       last_exit.observations AS last_observations
+		FROM stock_balances sb
+		JOIN warehouses w ON w.id = sb.warehouse_id
+		JOIN variants v ON v.id = sb.variant_id
+		JOIN products p ON p.id = v.product_id
+		LEFT JOIN LATERAL (
+		    SELECT md.created_at, md.observations
+		    FROM movement_lines ml
+		    JOIN movement_documents md ON md.id = ml.document_id
+		    WHERE ml.warehouse_id = sb.warehouse_id
+		      AND ml.variant_id = sb.variant_id
+		      AND ml.is_unstocked_exit = true
+		    ORDER BY ml.seq DESC
+		    LIMIT 1
+		) last_exit ON true
+		WHERE sb.current_stock < 0
+		  AND w.allow_negative_stock = true
+	`
+	args := []any{}
+	argIdx := 1
+
+	if warehouseID != nil {
+		query += fmt.Sprintf(" AND sb.warehouse_id = $%d", argIdx)
+		args = append(args, *warehouseID)
+		argIdx++
+	} else if len(allowedWarehouseIDs) > 0 {
+		query += fmt.Sprintf(" AND sb.warehouse_id = ANY($%d)", argIdx)
+		args = append(args, allowedWarehouseIDs)
+		argIdx++
+	}
+
+	query += " ORDER BY sb.warehouse_id, p.name, v.canonical_key"
+
+	rows, err := r.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var items []domain.UnregularizedStockItem
+	for rows.Next() {
+		var item domain.UnregularizedStockItem
+		err := rows.Scan(
+			&item.WarehouseID,
+			&item.WarehouseName,
+			&item.VariantID,
+			&item.ProductName,
+			&item.CanonicalKey,
+			&item.CurrentStock,
+			&item.LastExitDate,
+			&item.LastObservations,
+		)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+
+	return items, rows.Err()
+}
+
+func (r *pgxInventoryRepository) GetMovementLineForCosting(ctx context.Context, lineID uuid.UUID) (*domain.MovementLineForCosting, error) {
+	var info domain.MovementLineForCosting
+	err := r.pool.QueryRow(ctx, `
+		SELECT ml.id, ml.document_id, ml.warehouse_id, md.document_type,
+		       EXISTS (SELECT 1 FROM movement_documents rev WHERE rev.reversal_of_id = md.id) AS is_reversed,
+		       (mlc.id IS NOT NULL) AS has_cost
+		FROM movement_lines ml
+		JOIN movement_documents md ON md.id = ml.document_id
+		LEFT JOIN movement_line_costs mlc ON mlc.line_id = ml.id
+		WHERE ml.id = $1
+	`, lineID).Scan(
+		&info.LineID,
+		&info.DocumentID,
+		&info.WarehouseID,
+		&info.DocumentType,
+		&info.IsReversed,
+		&info.HasCost,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, apperrors.New(apperrors.CodeNotFound)
+		}
+		return nil, err
+	}
+	return &info, nil
+}
+
 func (r *pgxInventoryRepository) ExecuteReconciliation(ctx context.Context) ([]usecases.ReconciliationDiscrepancy, error) {
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{
 		IsoLevel:   pgx.RepeatableRead,
@@ -751,4 +924,63 @@ func (t *pgxInventoryTxRepository) CreateAuditLog(ctx context.Context, entry *au
 		entry.CreatedAt,
 	)
 	return err
+}
+
+func (t *pgxInventoryTxRepository) CreateMovementLineCosts(ctx context.Context, costs []domain.MovementLineCost) error {
+	for _, c := range costs {
+		_, err := t.tx.Exec(ctx, `
+			INSERT INTO movement_line_costs (id, line_id, unit_cost, registered_by, created_at)
+			VALUES ($1, $2, $3, $4, $5)
+		`, c.ID, c.LineID, c.UnitCost.FloatString(4), c.RegisteredBy, c.CreatedAt)
+		if err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+				return apperrors.New(apperrors.CodeCostAlreadyCompleted)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *pgxInventoryTxRepository) CreateMovementLineCost(ctx context.Context, cost *domain.MovementLineCost) error {
+	_, err := t.tx.Exec(ctx, `
+		INSERT INTO movement_line_costs (id, line_id, unit_cost, registered_by, created_at)
+		VALUES ($1, $2, $3, $4, $5)
+	`, cost.ID, cost.LineID, cost.UnitCost.FloatString(4), cost.RegisteredBy, cost.CreatedAt)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return apperrors.New(apperrors.CodeCostAlreadyCompleted)
+		}
+		return err
+	}
+	return nil
+}
+
+func (t *pgxInventoryTxRepository) GetMovementLineForCosting(ctx context.Context, lineID uuid.UUID) (*domain.MovementLineForCosting, error) {
+	var info domain.MovementLineForCosting
+	err := t.tx.QueryRow(ctx, `
+		SELECT ml.id, ml.document_id, ml.warehouse_id, md.document_type,
+		       EXISTS (SELECT 1 FROM movement_documents rev WHERE rev.reversal_of_id = md.id) AS is_reversed,
+		       (mlc.id IS NOT NULL) AS has_cost
+		FROM movement_lines ml
+		JOIN movement_documents md ON md.id = ml.document_id
+		LEFT JOIN movement_line_costs mlc ON mlc.line_id = ml.id
+		WHERE ml.id = $1
+	`, lineID).Scan(
+		&info.LineID,
+		&info.DocumentID,
+		&info.WarehouseID,
+		&info.DocumentType,
+		&info.IsReversed,
+		&info.HasCost,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, apperrors.New(apperrors.CodeNotFound)
+		}
+		return nil, err
+	}
+	return &info, nil
 }

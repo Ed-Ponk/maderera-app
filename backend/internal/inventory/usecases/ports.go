@@ -48,6 +48,11 @@ type InventoryRepository interface {
 	ExecuteReconciliation(ctx context.Context) ([]ReconciliationDiscrepancy, error)
 	CreateReconciliationAlert(ctx context.Context, warehouseID uuid.UUID, dedupKey string, payload []byte) error
 
+	// Costos pendientes y regularización (Entrega 4B)
+	GetPendingCosts(ctx context.Context, warehouseID *uuid.UUID, allowedWarehouseIDs []uuid.UUID, cursorSeq int64, limit int) ([]domain.PendingCostItem, *int64, error)
+	GetUnregularizedStock(ctx context.Context, warehouseID *uuid.UUID, allowedWarehouseIDs []uuid.UUID) ([]domain.UnregularizedStockItem, error)
+	GetMovementLineForCosting(ctx context.Context, lineID uuid.UUID) (*domain.MovementLineForCosting, error)
+
 	// Ejecución atómica transaccional
 	ExecuteTransaction(ctx context.Context, fn func(txRepo InventoryTxRepository) error) error
 }
@@ -73,6 +78,11 @@ type InventoryTxRepository interface {
 	// Persistencia inmutable de movimientos
 	CreateMovementDocument(ctx context.Context, doc *domain.MovementDocument) error
 	CreateMovementLines(ctx context.Context, lines []domain.MovementLine) error
+
+	// Costos de líneas (Entrega 4B)
+	CreateMovementLineCosts(ctx context.Context, costs []domain.MovementLineCost) error
+	CreateMovementLineCost(ctx context.Context, cost *domain.MovementLineCost) error
+	GetMovementLineForCosting(ctx context.Context, lineID uuid.UUID) (*domain.MovementLineForCosting, error)
 
 	// Alertas y Outbox
 	CreateOutboxEvent(ctx context.Context, eventType, dedupKey string, payload []byte) error

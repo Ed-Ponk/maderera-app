@@ -2,6 +2,8 @@ package usecases
 
 import (
 	"context"
+	"math/big"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,6 +17,7 @@ import (
 type LineItemInput struct {
 	VariantID uuid.UUID
 	Quantity  int
+	UnitCost  *string
 }
 
 type RegisterIngressInput struct {
@@ -57,14 +60,32 @@ func NewRegisterIngressUseCase(repo InventoryRepository, clk clock.Clock) *Regis
 }
 
 func (uc *RegisterIngressUseCase) Execute(ctx context.Context, input RegisterIngressInput) (*RegisterIngressResult, error) {
+	// 1. Si el actor es encargado de almacén, tiene terminantemente prohibido enviar o registrar costos (422 unit_cost_not_allowed)
+	if input.ActorRole == "encargado_almacen" {
+		for _, l := range input.Lines {
+			if l.UnitCost != nil {
+				return nil, apperrors.New(apperrors.CodeUnitCostNotAllowed)
+			}
+		}
+	}
+
 	lines := make([]MovementLineExecutionInput, len(input.Lines))
 	for i, l := range input.Lines {
 		if l.Quantity <= 0 {
 			return nil, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "la cantidad de ingreso debe ser un entero positivo")
 		}
+		var parsedCost *big.Rat
+		if l.UnitCost != nil && strings.TrimSpace(*l.UnitCost) != "" {
+			var err error
+			parsedCost, err = domain.ValidateAndParseUnitCost(*l.UnitCost)
+			if err != nil {
+				return nil, apperrors.NewWithMessage(apperrors.CodeInvalidInput, err.Error())
+			}
+		}
 		lines[i] = MovementLineExecutionInput{
 			VariantID:     l.VariantID,
 			QuantityDelta: l.Quantity, // Positivo para ingreso
+			UnitCost:      parsedCost,
 		}
 	}
 

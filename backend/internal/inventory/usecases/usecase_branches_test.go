@@ -117,6 +117,15 @@ func (m *MockInventoryTxRepo) CreateAuditLog(ctx context.Context, entry *auditDo
 	}
 	return nil
 }
+func (m *MockInventoryTxRepo) CreateMovementLineCosts(ctx context.Context, costs []domain.MovementLineCost) error {
+	return nil
+}
+func (m *MockInventoryTxRepo) CreateMovementLineCost(ctx context.Context, cost *domain.MovementLineCost) error {
+	return nil
+}
+func (m *MockInventoryTxRepo) GetMovementLineForCosting(ctx context.Context, lineID uuid.UUID) (*domain.MovementLineForCosting, error) {
+	return nil, nil
+}
 
 // MockInventoryRepo implementa InventoryRepository para pruebas unitarias de casos de uso.
 type MockInventoryRepo struct {
@@ -211,6 +220,15 @@ func (m *MockInventoryRepo) CreateReconciliationAlert(ctx context.Context, wareh
 		return m.CreateReconciliationAlertFn(ctx, warehouseID, dedupKey, payload)
 	}
 	return nil
+}
+func (m *MockInventoryRepo) GetPendingCosts(ctx context.Context, warehouseID *uuid.UUID, allowedWarehouseIDs []uuid.UUID, cursorSeq int64, limit int) ([]domain.PendingCostItem, *int64, error) {
+	return []domain.PendingCostItem{}, nil, nil
+}
+func (m *MockInventoryRepo) GetUnregularizedStock(ctx context.Context, warehouseID *uuid.UUID, allowedWarehouseIDs []uuid.UUID) ([]domain.UnregularizedStockItem, error) {
+	return []domain.UnregularizedStockItem{}, nil
+}
+func (m *MockInventoryRepo) GetMovementLineForCosting(ctx context.Context, lineID uuid.UUID) (*domain.MovementLineForCosting, error) {
+	return nil, nil
 }
 func (m *MockInventoryRepo) ExecuteTransaction(ctx context.Context, fn func(txRepo usecases.InventoryTxRepository) error) error {
 	if m.ExecuteTransactionFn != nil {

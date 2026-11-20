@@ -203,20 +203,19 @@ Reglas:
 
 ### 2.9 Costo pendiente y ajuste de costo
 
-**Decisión: el Encargado registra ingresos sin `unit_cost`; el costo queda pendiente y se completa una sola vez. Las correcciones posteriores son un ajuste de costo append-only, nunca una edición de la línea.**
+**Decisión: el Encargado registra ingresos sin `unit_cost`; el costo queda pendiente y se completa una sola vez en la tabla desacoplada `movement_line_costs` (append-only), nunca mediante `UPDATE` sobre `movement_lines`. Las correcciones posteriores son un ajuste de costo append-only, nunca una edición de la línea.**
 
-- **Definición estricta de costo pendiente:** una línea tiene `cost_pending = true` si y solo si pertenece a un documento `document_type = 'ingreso'`, con `direction = 'entrada'`, `unit_cost IS NULL` y sin `source_entry_line_id`. Ajustes, cortes, aperturas y recepciones de transferencia **NO** generan costos pendientes bajo ninguna circunstancia.
-- `unit_cost` es obligatorio en ingresos de Dueño y Administrativo; en ingresos de Encargado se omite.
-- Si el Encargado envía `unit_cost`, se rechaza con `unit_cost_not_allowed`. No se ignora en silencio.
-- `cost_pending` es un valor **derivado**, no una columna: no se agrega la columna `cost_pending` a `movement_lines`.
-- Dueño y Administrativo ven la lista de costos pendientes y completan el costo una sola vez, desde `NULL`. La operación exige el permiso `completar_costos` y respeta el alcance por sede (`user_warehouses` para Administrativo; Dueño opera todas). Actualiza `movement_lines.unit_cost` solo si sigue en `NULL` y registra `audit_log` con usuario, fecha, valor anterior (`NULL`) y valor nuevo.
-- Si la línea ya tiene costo, completar de nuevo devuelve `cost_already_completed`; no se sobrescribe.
+- **Definición estricta de costo pendiente (decisión ratificada en Entrega 4B):** una línea de ingreso se considera pendiente de costo si y solo si pertenece a un documento `document_type = 'ingreso'`, no ha sido revertida (`reversal_of_id IS NULL`), no es un documento de anulación y no cuenta con registro en `movement_line_costs` (evaluado vía anti-join `LEFT JOIN movement_line_costs mlc ON mlc.line_id = ml.id WHERE mlc.line_id IS NULL`). Ajustes, cortes, aperturas y recepciones de transferencia quedan **formalmente excluidos** de la bandeja de costos pendientes: las aperturas se gestionan en su propia vista dedicada (*"Apertura sin costo"* en Fase 6) para no saturar la bandeja comercial, y los ingresos anulados quedan descartados contablemente para no costear transacciones sin efecto.
+- **Obligatoriedad vs opcionalidad de costo:** **PENDIENTE DE DECISIÓN DEL DUEÑO**. Se encuentra en evaluación si el costo unitario en el ingreso registrado por Dueño y Administrativo debe ser estrictamente obligatorio (rechazando ingresos sin costo para estos roles) u opcional (permitiendo ingreso sin costo y derivándolo a la bandeja de pendientes para costeo diferido). En la implementación técnica actual de la Entrega 4B se soporta el costo opcional para Dueño/Admin a fin de no bloquear la operación diferida, pero la regla de negocio final queda sujeta a ratificación formal del Dueño. Por el contrario, para el Encargado de Almacén la regla sí es definitiva: está **terminantemente prohibido** registrar o enviar costos (cualquier intento provoca el rechazo total de la solicitud con `422 unit_cost_not_allowed`). El ingreso físico habitual del Encargado omite el costo y deja la línea como pendiente de costeo por diseño.
+- `cost_pending` es un valor **derivado** mediante anti-join: no existe la columna `cost_pending` ni `unit_cost` en `movement_lines`.
+- Dueño y Administrativo ven la lista de costos pendientes (`GET /api/v1/inventory/pending-costs`) y completan el costo una sola vez mediante `POST /api/v1/inventory/movement-lines/{line_id}/cost`. La operación exige el permiso `completar_costos` y respeta el alcance por sede (`user_warehouses` para Administrativo; Dueño opera todas). Inserta en `movement_line_costs` y registra `audit_log` con usuario, fecha, `old_data = NULL` y `new_data = {"unit_cost": "..."}`.
+- Si la línea ya tiene costo, completar de nuevo devuelve `409 cost_already_completed`; no se sobrescribe.
 - La cantidad, la sede, la variante y el motivo de una línea nunca se editan. El costo completado tampoco se edita en el lugar.
-- Una corrección posterior se registra en `movement_line_cost_adjustments` (append-only) con costo anterior, costo nuevo, motivo, observación, usuario y fecha. El costo efectivo es el último ajuste; si no hay ajustes, es `movement_lines.unit_cost`.
+- Una corrección posterior se registra en `movement_line_cost_adjustments` (append-only) con costo anterior, costo nuevo, motivo, observación, usuario y fecha. El costo efectivo es el último ajuste; si no hay ajustes, es el valor en `movement_line_costs`.
 - El ajuste de costo no cambia stock y no crea un movimiento. Requiere el permiso `ajustar_costos`.
 - **Costo en transferencias por referencia:** la línea de transferencia (`transfer_lines.source_movement_line_id`) y la línea de entrada de la recepción (`movement_lines.source_entry_line_id`) guardan una referencia directa a la línea de ingreso de origen. El costo de la transferencia y de la recepción se **resuelve por referencia**, no clonando un valor estático desconectado ni dejando un `NULL` propio huérfano. De este modo, cuando Dueño o Administrativo completa el costo en el ingreso original (o si se registra un ajuste de costo posterior), el costo efectivo queda inmediatamente resuelto para toda la cadena (origen, tránsito y recepción en destino).
 - **Limitación documentada de transferencias:** si en la sede origen no existía ningún ingreso previo ni apertura con costo para esa variante (p. ej. stock nacido de un ajuste manual sin costo), `source_movement_line_id` queda `NULL` y el costo permanece `NULL` sin generar un pendiente (no es un ingreso de proveedor). En los reportes de valorización, dicha mercadería se computa como "sin costo de referencia".
-- **Apertura y ajustes de stock:** en `apertura` `unit_cost` es **opcional**. Si queda `NULL`, se puede completar **UNA sola vez** con el mismo mecanismo y permisos de `completar_costos` (Dueño y Administrativo en sus sedes asignadas). Dichas líneas **NO** entran en la bandeja de ingresos pendientes: van a una vista aparte *"Apertura sin costo"*. En `ajuste` y `corte` `unit_cost` sigue siendo opcional.
+- **Aperturas y restricción temporal `ErrCostOnlyForIngress`:** La restricción actual que limita el completado de costos exclusivamente a líneas de `document_type = 'ingreso'` es temporal para las Fases 4 y 5. En la Fase 6 (Importaciones y migración de saldos iniciales), los saldos de apertura histórica contarán con la vista y flujo dedicado *"Apertura sin costo"* (`/inventario/aperturas-sin-costo`) para permitir su valorización inicial sin contaminar la bandeja operativa de compras de proveedores.
 
 ### 2.10 Índices y justificación con el volumen
 
@@ -230,10 +229,11 @@ Reglas:
 | `movement_documents` | parcial `(reversal_of_document_id)` | Correcciones y anulaciones |
 | `movement_documents` | único parcial `(cut_id)` | Agrupación de corte |
 | `movement_lines` | único `(document_id, line_number)` | Orden y unicidad de líneas |
+| `movement_lines` | `(seq)` | Orden secuencial y paginación por cursor monótono |
 | `movement_lines` | `(variant_id)` | Kardex por variante |
 | `movement_lines` | parcial `(parent_line_id)` / `(reversal_of_line_id)` | Vínculos de corte e inverso |
-| `movement_lines` | parcial `(document_id, variant_id) WHERE document_type = 'ingreso' AND unit_cost IS NULL AND direction = 'entrada' AND source_entry_line_id IS NULL` | Bandeja garantizada de costos pendientes de ingreso |
-| `movement_lines` | parcial `(document_id, variant_id) WHERE document_type = 'apertura' AND unit_cost IS NULL AND direction = 'entrada'` | Bandeja de aperturas sin costo |
+| `movement_lines` | *(Nota sobre índice parcial de costos pendientes)* | El índice parcial original `WHERE unit_cost IS NULL` **no aplica** porque `movement_lines` no contiene `unit_cost` (trasladado a `movement_line_costs` por inmutabilidad append-only) y PostgreSQL no soporta subconsultas en predicados de índices parciales. La consulta de pendientes se resuelve con `idx_movement_lines_seq` y anti-join indexado con `movement_line_costs`. |
+| `movement_line_costs` | único `(line_id)` | Garantiza que cada línea de ingreso se costee una sola vez y acelera el anti-join de pendientes |
 | `transfers` | `(destination_warehouse_id, status)` | Bandeja de pendientes por recibir |
 | `transfers` | `(origin_warehouse_id, status)` | Transferencias por sede origen |
 | `transfers` | `(status, dispatched_at)` | Listados operativos |
@@ -583,6 +583,18 @@ Ajustes append-only del costo de una línea de entrada ya costeada. No modifican
 - El costo efectivo de la línea es `new_unit_cost` del último ajuste por `(created_at, id)`; si no hay ajustes, es `movement_lines.unit_cost`.
 - No cambia stock ni crea movimientos. La auditoría guarda el antes/después en `audit_log` con la acción `movement_line.cost_adjusted`.
 - La recepción de transferencia hereda el costo del despacho y no se ajusta por esta vía.
+
+### 3.13.2 Desviaciones Aceptadas de la Fase 4 (Inventario y Costos)
+
+1. **Tabla append-only `movement_line_costs` en lugar de `UPDATE` sobre `movement_lines`**:
+   - En el diseño conceptual original, `movement_lines.unit_cost` se completaba una sola vez mediante `UPDATE ... WHERE unit_cost IS NULL`.
+   - Para garantizar inmutabilidad estricta (cero sentencias `UPDATE` en el libro mayor de movimientos `movement_lines`), la persistencia del costo unitario se desacopló a la tabla append-only `movement_line_costs (id, line_id UNIQUE FK movement_lines(id), unit_cost NUMERIC(14,4) NOT NULL, registered_by UUID NOT NULL FK users(id), created_at TIMESTAMPTZ NOT NULL)`.
+   - Una línea de ingreso se considera costeada si existe su registro correspondiente en `movement_line_costs`. La bandeja de costos pendientes consulta mediante un anti-join indexado (`LEFT JOIN movement_line_costs mlc ON mlc.line_id = ml.id WHERE mlc.line_id IS NULL`).
+   - La operación de completado de costo genera un registro en `audit_log` con `action = 'inventory.cost_completed'`, `old_data = NULL` y `new_data = {"unit_cost": "..."}`.
+
+2. **Endpoint HTTP para Conciliación de Saldos (`POST /api/v1/inventory/reconciliation`)**:
+   - Además de la tarea periódica asíncrona, se expone un endpoint seguro bajo RBAC exclusivo para los roles `Dueño` y `Administrativo`.
+   - Permite disparar la verificación cruzada de saldos (`stock_balances` vs suma de deltas en `movement_lines`) bajo nivel de aislamiento transaccional `REPEATABLE READ READ ONLY`, generando alertas automáticas ante cualquier discrepancia.
 
 ### 3.14 `stock_balances`
 

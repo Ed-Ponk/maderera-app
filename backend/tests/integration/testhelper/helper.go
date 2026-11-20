@@ -61,9 +61,13 @@ func SetupTestEnv(t *testing.T) *TestEnv {
 		_ = testDB.Container.Terminate(ctx)
 	})
 
-	pool, err := pgxpool.New(ctx, testDB.DatabaseURLApp)
-	if err != nil {
-		t.Fatalf("error conectando como maderera_app: %v", err)
+	pool := testDB.Pool
+	if pool == nil {
+		var err error
+		pool, err = pgxpool.New(ctx, testDB.DatabaseURLApp)
+		if err != nil {
+			t.Fatalf("error conectando como maderera_app: %v", err)
+		}
 	}
 	t.Cleanup(func() {
 		pool.Close()

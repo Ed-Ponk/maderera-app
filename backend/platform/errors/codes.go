@@ -32,4 +32,9 @@ const (
 	CodeDuplicateVariant           Code = "duplicate_variant"
 	CodeCannotDeactivateWithActiveVariants Code = "cannot_deactivate_with_active_variants"
 	CodeCannotDeactivateWithActiveProducts Code = "cannot_deactivate_with_active_products"
+	CodeUnitCostNotAllowed         Code = "unit_cost_not_allowed"
+	CodeCostAlreadyCompleted       Code = "cost_already_completed"
+	CodeCostCompletionForbidden     Code = "cost_completion_forbidden"
+	CodeCostNotCompletable         Code = "cost_not_completable"
+	CodeInvalidUnitCost            Code = "invalid_unit_cost"
 )
