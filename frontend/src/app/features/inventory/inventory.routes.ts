@@ -34,6 +34,12 @@ export const INVENTORY_ROUTES: Routes = [
     data: { roles: ['dueño', 'administrativo', 'encargado_almacen'] }
   },
   {
+    path: 'cortes/nuevo',
+    loadComponent: () => import('./ui/cut/cut-page.component').then((m) => m.CutPageComponent),
+    canActivate: [authGuard, passwordChangeGuard, roleGuard],
+    data: { roles: ['dueño', 'administrativo', 'encargado_almacen'] }
+  },
+  {
     path: 'kardex',
     loadComponent: () => import('./ui/kardex/kardex-page.component').then((m) => m.KardexPageComponent),
     canActivate: [authGuard, passwordChangeGuard, roleGuard],

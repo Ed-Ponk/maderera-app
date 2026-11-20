@@ -4,11 +4,13 @@ import { Observable } from 'rxjs';
 import {
   CompleteCostResponse,
   ConsolidatedVariantStock,
+  CutResponse,
   KardexEntry,
   ListPendingCostsResponse,
   ListUnregularizedResponse,
   MovementResponse,
   RegisterAdjustmentRequest,
+  RegisterCutRequest,
   RegisterExitRequest,
   RegisterIngressRequest,
   RegisterReversalRequest,
@@ -107,5 +109,13 @@ export class InventoryService {
       params = params.set('warehouse_id', warehouseId);
     }
     return this.http.get<ListUnregularizedResponse>('/api/v1/inventory/unregularized', { params });
+  }
+
+  registerCut(req: RegisterCutRequest, idempotencyKey: string): Observable<CutResponse> {
+    const headers = new HttpHeaders({
+      'Content-Type': 'application/json',
+      'Idempotency-Key': idempotencyKey
+    });
+    return this.http.post<CutResponse>('/api/v1/inventory/cuts', req, { headers });
   }
 }

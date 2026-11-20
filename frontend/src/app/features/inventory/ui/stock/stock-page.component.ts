@@ -83,6 +83,7 @@ import { AuthStore } from '../../../../core/state/auth.store';
           <div class="flex gap-2">
             @if (canAdjust()) {
               <a routerLink="/inventario/ajustes/nuevo" class="text-amber-800 hover:underline">Ajustar</a>
+              <a routerLink="/inventario/cortes/nuevo" class="text-amber-800 hover:underline">Corte</a>
             }
             @if (authStore.canViewHealthDetails()) {
               <a routerLink="/inventario/costos-pendientes" class="text-amber-800 hover:underline">Pendientes</a>

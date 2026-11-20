@@ -18,7 +18,23 @@ describe('IdempotencyService', () => {
     expect(key1).toBeTruthy();
     expect(key2).toBeTruthy();
     expect(key1).not.toBe(key2);
-    // Validación de formato UUID (8-4-4-4-12)
     expect(key1).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+  });
+
+  it('debe mantener la misma clave en reintentos con getOrCreateKey y renovarla con renewKey', () => {
+    const ctx = 'dispatch_transfer';
+    const keyA1 = service.getOrCreateKey(ctx);
+    const keyA2 = service.getOrCreateKey(ctx);
+    expect(keyA1).toBe(keyA2);
+
+    const renewed = service.renewKey(ctx);
+    expect(renewed).not.toBe(keyA1);
+
+    const keyA3 = service.getOrCreateKey(ctx);
+    expect(keyA3).toBe(renewed);
+
+    service.clearKey(ctx);
+    const keyAfterClear = service.getOrCreateKey(ctx);
+    expect(keyAfterClear).not.toBe(renewed);
   });
 });

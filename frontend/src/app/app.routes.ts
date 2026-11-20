@@ -47,6 +47,11 @@ export const routes: Routes = [
     loadChildren: () => import('./features/inventory/inventory.routes').then((m) => m.INVENTORY_ROUTES)
   },
   {
+    path: 'transferencias',
+    canActivate: [authGuard],
+    loadChildren: () => import('./features/transfers/transfers.routes').then((m) => m.TRANSFERS_ROUTES)
+  },
+  {
     path: '**',
     redirectTo: ''
   }

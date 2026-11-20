@@ -8,6 +8,8 @@ export interface SelectedVariantPayload {
   name: string;
   canonical_key: string;
   sku?: string;
+  product_type_id?: string;
+  attributes?: Record<string, any>;
 }
 
 @Component({
@@ -149,7 +151,10 @@ export class VariantPickerModalComponent implements OnInit {
     this.pick.emit({
       id: v.id,
       name: this.formatVariantName(v),
-      canonical_key: v.canonical_key
+      canonical_key: v.canonical_key,
+      sku: v.sku,
+      product_type_id: v.product_type_id,
+      attributes: v.attributes
     });
   }
 }

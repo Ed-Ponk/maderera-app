@@ -151,3 +151,29 @@ export interface ApiErrorEnvelope {
     details?: Record<string, unknown>;
   };
 }
+
+export interface CutPieceRequest {
+  variant_id: string;
+  quantity: number;
+}
+
+export interface RegisterCutRequest {
+  warehouse_id: string;
+  original_variant_id: string;
+  pieces: CutPieceRequest[];
+  waste_reason_code?: string;
+  waste_observation?: string;
+  observations?: string;
+}
+
+export interface CutResponse {
+  document_id: string;
+  cut_id: string;
+  warehouse_id: string;
+  has_waste: boolean;
+  waste_amount?: string;
+  total_pieces: number;
+  created_at: string;
+  is_replay?: boolean;
+}
+

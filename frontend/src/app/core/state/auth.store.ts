@@ -18,6 +18,10 @@ export class AuthStore {
   readonly role = computed<UserRole | null>(() => this.user()?.role ?? null);
   readonly mustChangePassword = computed(() => this.user()?.mustChangePassword ?? false);
   readonly isOwner = computed(() => this.role() === 'dueño');
+  readonly canViewCosts = computed(() => {
+    const r = this.role();
+    return r === 'dueño' || r === 'administrativo';
+  });
   readonly canViewHealthDetails = computed(() => {
     const r = this.role();
     return r === 'dueño' || r === 'administrativo';
