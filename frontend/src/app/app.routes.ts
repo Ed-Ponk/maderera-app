@@ -42,6 +42,11 @@ export const routes: Routes = [
     loadChildren: () => import('./features/catalog/catalog.routes').then((m) => m.CATALOG_ROUTES)
   },
   {
+    path: 'inventario',
+    canActivate: [authGuard],
+    loadChildren: () => import('./features/inventory/inventory.routes').then((m) => m.INVENTORY_ROUTES)
+  },
+  {
     path: '**',
     redirectTo: ''
   }
