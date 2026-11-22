@@ -126,10 +126,31 @@ func (uc *RegisterReversalUseCase) Execute(ctx context.Context, input RegisterRe
 			}
 
 			for _, k := range params.CanonicalKeys {
+				initialBal := params.Balances[k].CurrentStock
+				delta := params.Consolidated[k]
+				finalBal := initialBal + delta
+
+				// Regularización automática de stock negativo si el saldo pasa a >= 0
+				if initialBal < 0 && finalBal >= 0 {
+					negDedupKey := domain.DedupKeyNegativeStock(origDoc.WarehouseID, k.VariantID)
+					if err := txRepo.ResolveAlert(ctx, negDedupKey); err != nil {
+						return err
+					}
+					payload, err := json.Marshal(map[string]any{
+						"warehouse_id": origDoc.WarehouseID,
+						"variant_id":   k.VariantID,
+						"final_stock":  finalBal,
+					})
+					if err != nil {
+						return err
+					}
+					regDedupKey := domain.DedupKeyRegularizedStock(origDoc.WarehouseID, k.VariantID)
+					if err := txRepo.CreateOutboxEvent(ctx, "inventory.stock_regularized", regDedupKey, payload); err != nil {
+						return err
+					}
+				}
+
 				if minStock, ok := minStocks[k.VariantID]; ok {
-					initialBal := params.Balances[k].CurrentStock
-					delta := params.Consolidated[k]
-					finalBal := initialBal + delta
 
 					// Si la reversión disminuye stock por debajo del mínimo (ej. revirtiendo un ingreso)
 					if initialBal >= minStock && finalBal < minStock {

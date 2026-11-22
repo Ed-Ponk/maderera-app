@@ -81,6 +81,9 @@ func (m *MockInventoryTxRepo) GetMinStocks(ctx context.Context, warehouseID uuid
 	}
 	return map[uuid.UUID]int{}, nil
 }
+func (m *MockInventoryTxRepo) HasOpeningForVariants(ctx context.Context, warehouseID uuid.UUID, variantIDs []uuid.UUID) (bool, error) {
+	return false, nil
+}
 func (m *MockInventoryTxRepo) CreateMovementDocument(ctx context.Context, doc *domain.MovementDocument) error {
 	if m.CreateMovementDocumentFn != nil {
 		return m.CreateMovementDocumentFn(ctx, doc)
@@ -238,6 +241,12 @@ func (m *MockInventoryRepo) CreateReconciliationAlert(ctx context.Context, wareh
 }
 func (m *MockInventoryRepo) GetPendingCosts(ctx context.Context, warehouseID *uuid.UUID, allowedWarehouseIDs []uuid.UUID, cursorSeq int64, limit int) ([]domain.PendingCostItem, *int64, error) {
 	return []domain.PendingCostItem{}, nil, nil
+}
+func (m *MockInventoryRepo) GetOpeningPendingCosts(ctx context.Context, warehouseID *uuid.UUID, allowedWarehouseIDs []uuid.UUID, cursorSeq int64, limit int) ([]domain.PendingCostItem, *int64, error) {
+	return []domain.PendingCostItem{}, nil, nil
+}
+func (m *MockInventoryRepo) HasOpeningForVariants(ctx context.Context, warehouseID uuid.UUID, variantIDs []uuid.UUID) (bool, error) {
+	return false, nil
 }
 func (m *MockInventoryRepo) GetUnregularizedStock(ctx context.Context, warehouseID *uuid.UUID, allowedWarehouseIDs []uuid.UUID) ([]domain.UnregularizedStockItem, error) {
 	return []domain.UnregularizedStockItem{}, nil

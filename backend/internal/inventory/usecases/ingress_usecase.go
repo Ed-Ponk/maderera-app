@@ -2,6 +2,7 @@ package usecases
 
 import (
 	"context"
+	"encoding/json"
 	"math/big"
 	"strings"
 	"time"
@@ -118,10 +119,31 @@ func (uc *RegisterIngressUseCase) Execute(ctx context.Context, input RegisterIng
 				return err
 			}
 			for _, k := range params.CanonicalKeys {
+				initialBal := params.Balances[k].CurrentStock
+				delta := params.Consolidated[k]
+				finalBal := initialBal + delta
+
+				// Regularización automática de stock negativo si el saldo pasa a >= 0
+				if initialBal < 0 && finalBal >= 0 {
+					negDedupKey := domain.DedupKeyNegativeStock(input.WarehouseID, k.VariantID)
+					if err := txRepo.ResolveAlert(ctx, negDedupKey); err != nil {
+						return err
+					}
+					payload, err := json.Marshal(map[string]any{
+						"warehouse_id": input.WarehouseID,
+						"variant_id":   k.VariantID,
+						"final_stock":  finalBal,
+					})
+					if err != nil {
+						return err
+					}
+					regDedupKey := domain.DedupKeyRegularizedStock(input.WarehouseID, k.VariantID)
+					if err := txRepo.CreateOutboxEvent(ctx, "inventory.stock_regularized", regDedupKey, payload); err != nil {
+						return err
+					}
+				}
+
 				if minStock, ok := minStocks[k.VariantID]; ok {
-					initialBal := params.Balances[k].CurrentStock
-					delta := params.Consolidated[k]
-					finalBal := initialBal + delta
 					if initialBal < minStock && finalBal >= minStock {
 						minDedupKey := domain.DedupKeyMinStock(input.WarehouseID, k.VariantID)
 						if err := txRepo.ResolveAlert(ctx, minDedupKey); err != nil {

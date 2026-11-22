@@ -9,10 +9,13 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	auditRepos "maderera/backend/internal/audit/repositories"
 	"maderera/backend/internal/catalog"
 	"maderera/backend/internal/health"
 	"maderera/backend/internal/identity"
+	"maderera/backend/internal/imports"
 	"maderera/backend/internal/inventory"
+	"maderera/backend/internal/notifications"
 	"maderera/backend/platform/clock"
 	"maderera/backend/platform/config"
 	"maderera/backend/platform/httpx"
@@ -30,9 +33,11 @@ type TestEnv struct {
 	Config    *config.Config
 	Identity  *identity.Module
 	Health    *health.Module
-	Catalog   *catalog.Module
-	Inventory *inventory.Module
-	Router    http.Handler
+	Catalog       *catalog.Module
+	Inventory     *inventory.Module
+	Notifications *notifications.Module
+	Imports       *imports.Module
+	Router        http.Handler
 }
 
 func SetupTestEnv(t *testing.T) *TestEnv {
@@ -99,16 +104,25 @@ func SetupTestEnv(t *testing.T) *TestEnv {
 	inventoryMod := inventory.New(pool, cfg, clock.NewRealClock())
 	inventoryMod.RegisterRoutes(server.Router, authMW, pwdMW)
 
+	notificationsMod := notifications.New(pool, cfg)
+	notificationsMod.RegisterRoutes(server.Router, authMW, pwdMW)
+
+	auditRepo := auditRepos.NewAuditRepository(pool)
+	importsMod := imports.New(pool, cfg, catalogMod.Repo, inventoryMod.Repo, inventoryMod.ImportOpeningUC, auditRepo)
+	importsMod.RegisterRoutes(server.Router, authMW, pwdMW)
+
 	return &TestEnv{
-		Ctx:       ctx,
-		DB:        testDB,
-		Pool:      pool,
-		Config:    cfg,
-		Identity:  identityMod,
-		Health:    healthMod,
-		Catalog:   catalogMod,
-		Inventory: inventoryMod,
-		Router:    server.Router,
+		Ctx:           ctx,
+		DB:            testDB,
+		Pool:          pool,
+		Config:        cfg,
+		Identity:      identityMod,
+		Health:        healthMod,
+		Catalog:       catalogMod,
+		Inventory:     inventoryMod,
+		Notifications: notificationsMod,
+		Imports:       importsMod,
+		Router:        server.Router,
 	}
 }
 

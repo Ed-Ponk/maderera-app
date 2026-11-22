@@ -15,9 +15,10 @@ import (
 )
 
 type Module struct {
-	Handler *handlers.InventoryHandler
-	Repo    usecases.InventoryRepository
-	Config  *config.Config
+	Handler         *handlers.InventoryHandler
+	Repo            usecases.InventoryRepository
+	ImportOpeningUC *usecases.ImportOpeningUseCase
+	Config          *config.Config
 }
 
 func New(pool *pgxpool.Pool, cfg *config.Config, clk clock.Clock) *Module {
@@ -26,6 +27,7 @@ func New(pool *pgxpool.Pool, cfg *config.Config, clk clock.Clock) *Module {
 	}
 	repo := repositories.NewPGXInventoryRepository(pool)
 
+	importOpeningUC := usecases.NewImportOpeningUseCase(repo, clk)
 	ingressUC := usecases.NewRegisterIngressUseCase(repo, clk)
 	exitUC := usecases.NewRegisterExitUseCase(repo, clk)
 	adjustUC := usecases.NewRegisterAdjustmentUseCase(repo, clk)
@@ -37,6 +39,7 @@ func New(pool *pgxpool.Pool, cfg *config.Config, clk clock.Clock) *Module {
 	listAdjustmentsUC := usecases.NewListAdjustmentsUseCase(repo)
 	completeCostUC := usecases.NewCompleteMovementLineCostUseCase(repo, clk)
 	getPendingCostsUC := usecases.NewGetPendingCostsUseCase(repo)
+	getOpeningPendingCostsUC := usecases.NewGetOpeningPendingCostsUseCase(repo)
 	getUnregularizedStockUC := usecases.NewGetUnregularizedStockUseCase(repo)
 	dispatchTransferUC := usecases.NewDispatchTransferUseCase(repo, clk)
 	receiveTransferUC := usecases.NewReceiveTransferUseCase(repo, clk)
@@ -57,6 +60,7 @@ func New(pool *pgxpool.Pool, cfg *config.Config, clk clock.Clock) *Module {
 		listAdjustmentsUC,
 		completeCostUC,
 		getPendingCostsUC,
+		getOpeningPendingCostsUC,
 		getUnregularizedStockUC,
 		dispatchTransferUC,
 		receiveTransferUC,
@@ -67,9 +71,10 @@ func New(pool *pgxpool.Pool, cfg *config.Config, clk clock.Clock) *Module {
 	)
 
 	return &Module{
-		Handler: handler,
-		Repo:    repo,
-		Config:  cfg,
+		Handler:         handler,
+		Repo:            repo,
+		ImportOpeningUC: importOpeningUC,
+		Config:          cfg,
 	}
 }
 
@@ -131,6 +136,7 @@ func (m *Module) RegisterRoutes(r chi.Router, authMW, pwdMW func(http.Handler) h
 		invRouter.Group(func(costRouter chi.Router) {
 			costRouter.Use(canReconcileMW)
 			costRouter.Get("/pending-costs", m.Handler.GetPendingCosts)
+			costRouter.Get("/openings/pending-costs", m.Handler.GetOpeningPendingCosts)
 			costRouter.Post("/movement-lines/{line_id}/cost", m.Handler.CompleteMovementLineCost)
 			costRouter.Get("/unregularized", m.Handler.GetUnregularizedStock)
 		})

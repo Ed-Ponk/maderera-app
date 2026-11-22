@@ -122,7 +122,7 @@ func (uc *RegisterExitUseCase) Execute(ctx context.Context, input RegisterExitIn
 							if err != nil {
 								return err
 							}
-							if err := txRepo.CreateAlert(ctx, "negative_stock", dedupKey, "warning", payload); err != nil {
+							if err := txRepo.CreateAlert(ctx, "stock_negativo", dedupKey, "warning", payload); err != nil {
 								return err
 							}
 							if err := txRepo.CreateOutboxEvent(ctx, "inventory.negative_stock", dedupKey, payload); err != nil {

@@ -11,10 +11,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	migrations "maderera/backend/db/migrations"
+	auditRepos "maderera/backend/internal/audit/repositories"
 	"maderera/backend/internal/catalog"
 	"maderera/backend/internal/health"
 	"maderera/backend/internal/identity"
+	"maderera/backend/internal/imports"
 	"maderera/backend/internal/inventory"
+	"maderera/backend/internal/notifications"
 	"maderera/backend/platform/clock"
 	"maderera/backend/platform/config"
 	"maderera/backend/platform/db"
@@ -104,6 +107,14 @@ func main() {
 
 		inventoryMod := inventory.New(pool, cfg, clock.NewRealClock())
 		inventoryMod.RegisterRoutes(server.Router, authMW, pwdMW)
+
+		notificationsMod := notifications.New(pool, cfg)
+		notificationsMod.RegisterRoutes(server.Router, authMW, pwdMW)
+		go notificationsMod.Worker.Start(ctx)
+
+		auditRepo := auditRepos.NewAuditRepository(pool)
+		importsMod := imports.New(pool, cfg, catalogMod.Repo, inventoryMod.Repo, inventoryMod.ImportOpeningUC, auditRepo)
+		importsMod.RegisterRoutes(server.Router, authMW, pwdMW)
 	}
 
 	healthMod := health.New(pool)

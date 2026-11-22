@@ -501,6 +501,103 @@ func (r *pgxInventoryRepository) GetPendingCosts(ctx context.Context, warehouseI
 	return items, nextCursor, nil
 }
 
+func (r *pgxInventoryRepository) GetOpeningPendingCosts(ctx context.Context, warehouseID *uuid.UUID, allowedWarehouseIDs []uuid.UUID, cursorSeq int64, limit int) ([]domain.PendingCostItem, *int64, error) {
+	query := `
+		SELECT ml.seq, ml.id AS line_id, ml.variant_id, ml.warehouse_id, 
+		       ml.quantity_delta, ml.created_at,
+		       md.id AS document_id, COALESCE(md.reference_text, '') AS reference_text, 
+		       COALESCE(md.supplier, '') AS supplier, md.user_id AS created_by_user_id,
+		       p.name AS product_name, v.canonical_key
+		FROM movement_lines ml
+		JOIN movement_documents md ON md.id = ml.document_id
+		JOIN variants v ON v.id = ml.variant_id
+		JOIN products p ON p.id = v.product_id
+		LEFT JOIN movement_line_costs mlc ON mlc.line_id = ml.id
+		WHERE md.document_type = 'apertura'
+		  AND NOT EXISTS (SELECT 1 FROM movement_documents rev WHERE rev.reversal_of_id = md.id)
+		  AND mlc.line_id IS NULL
+	`
+	args := []any{}
+	argIdx := 1
+
+	if warehouseID != nil {
+		query += fmt.Sprintf(" AND ml.warehouse_id = $%d", argIdx)
+		args = append(args, *warehouseID)
+		argIdx++
+	} else if len(allowedWarehouseIDs) > 0 {
+		query += fmt.Sprintf(" AND ml.warehouse_id = ANY($%d)", argIdx)
+		args = append(args, allowedWarehouseIDs)
+		argIdx++
+	}
+
+	if cursorSeq > 0 {
+		query += fmt.Sprintf(" AND ml.seq > $%d", argIdx)
+		args = append(args, cursorSeq)
+		argIdx++
+	}
+
+	query += fmt.Sprintf(" ORDER BY ml.seq ASC LIMIT $%d", argIdx)
+	args = append(args, limit)
+
+	rows, err := r.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+
+	var items []domain.PendingCostItem
+	for rows.Next() {
+		var item domain.PendingCostItem
+		err := rows.Scan(
+			&item.Seq,
+			&item.LineID,
+			&item.VariantID,
+			&item.WarehouseID,
+			&item.QuantityDelta,
+			&item.CreatedAt,
+			&item.DocumentID,
+			&item.ReferenceText,
+			&item.Supplier,
+			&item.CreatedByUserID,
+			&item.ProductName,
+			&item.CanonicalKey,
+		)
+		if err != nil {
+			return nil, nil, err
+		}
+		items = append(items, item)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+
+	var nextCursor *int64
+	if len(items) == limit && len(items) > 0 {
+		lastSeq := items[len(items)-1].Seq
+		nextCursor = &lastSeq
+	}
+
+	return items, nextCursor, nil
+}
+
+func (r *pgxInventoryRepository) HasOpeningForVariants(ctx context.Context, warehouseID uuid.UUID, variantIDs []uuid.UUID) (bool, error) {
+	if len(variantIDs) == 0 {
+		return false, nil
+	}
+	var count int
+	err := r.pool.QueryRow(ctx, `
+		SELECT count(*)
+		FROM movement_documents md
+		JOIN movement_lines ml ON ml.document_id = md.id
+		WHERE md.warehouse_id = $1 AND md.document_type = 'apertura' AND ml.variant_id = ANY($2)
+	`, warehouseID, variantIDs).Scan(&count)
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
 func (r *pgxInventoryRepository) GetUnregularizedStock(ctx context.Context, warehouseID *uuid.UUID, allowedWarehouseIDs []uuid.UUID) ([]domain.UnregularizedStockItem, error) {
 	query := `
 		SELECT sb.warehouse_id, w.name AS warehouse_name, sb.variant_id,
@@ -808,6 +905,23 @@ func (t *pgxInventoryTxRepository) GetMinStocks(ctx context.Context, warehouseID
 		minStocks[vID] = qty
 	}
 	return minStocks, rows.Err()
+}
+
+func (t *pgxInventoryTxRepository) HasOpeningForVariants(ctx context.Context, warehouseID uuid.UUID, variantIDs []uuid.UUID) (bool, error) {
+	if len(variantIDs) == 0 {
+		return false, nil
+	}
+	var count int
+	err := t.tx.QueryRow(ctx, `
+		SELECT count(*)
+		FROM movement_documents md
+		JOIN movement_lines ml ON ml.document_id = md.id
+		WHERE md.warehouse_id = $1 AND md.document_type = 'apertura' AND ml.variant_id = ANY($2)
+	`, warehouseID, variantIDs).Scan(&count)
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
 }
 
 func (t *pgxInventoryTxRepository) CreateMovementDocument(ctx context.Context, doc *domain.MovementDocument) error {

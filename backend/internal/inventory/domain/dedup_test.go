@@ -26,4 +26,9 @@ func TestDedupKeys_DeterministicFormat(t *testing.T) {
 	if got := domain.DedupKeyReconciliation(wID, vID); got != expectedRec {
 		t.Errorf("DedupKeyReconciliation esperado '%s', obtuvo '%s'", expectedRec, got)
 	}
+
+	expectedReg := "regularized_stock:11111111-1111-1111-1111-111111111111:22222222-2222-2222-2222-222222222222"
+	if got := domain.DedupKeyRegularizedStock(wID, vID); got != expectedReg {
+		t.Errorf("DedupKeyRegularizedStock esperado '%s', obtuvo '%s'", expectedReg, got)
+	}
 }

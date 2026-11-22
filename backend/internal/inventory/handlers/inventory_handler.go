@@ -32,6 +32,7 @@ type InventoryHandler struct {
 	listAdjustmentsUC      *usecases.ListAdjustmentsUseCase
 	completeCostUC         *usecases.CompleteMovementLineCostUseCase
 	getPendingCostsUC      *usecases.GetPendingCostsUseCase
+	getOpeningPendingCostsUC *usecases.GetOpeningPendingCostsUseCase
 	getUnregularizedStockUC *usecases.GetUnregularizedStockUseCase
 	dispatchTransferUC     *usecases.DispatchTransferUseCase
 	receiveTransferUC      *usecases.ReceiveTransferUseCase
@@ -53,6 +54,7 @@ func NewInventoryHandler(
 	listAdjustmentsUC *usecases.ListAdjustmentsUseCase,
 	completeCostUC *usecases.CompleteMovementLineCostUseCase,
 	getPendingCostsUC *usecases.GetPendingCostsUseCase,
+	getOpeningPendingCostsUC *usecases.GetOpeningPendingCostsUseCase,
 	getUnregularizedStockUC *usecases.GetUnregularizedStockUseCase,
 	dispatchTransferUC *usecases.DispatchTransferUseCase,
 	receiveTransferUC *usecases.ReceiveTransferUseCase,
@@ -73,6 +75,7 @@ func NewInventoryHandler(
 		listAdjustmentsUC:      listAdjustmentsUC,
 		completeCostUC:         completeCostUC,
 		getPendingCostsUC:      getPendingCostsUC,
+		getOpeningPendingCostsUC: getOpeningPendingCostsUC,
 		getUnregularizedStockUC: getUnregularizedStockUC,
 		dispatchTransferUC:     dispatchTransferUC,
 		receiveTransferUC:      receiveTransferUC,
@@ -671,6 +674,79 @@ func (h *InventoryHandler) GetPendingCosts(w http.ResponseWriter, r *http.Reques
 	}
 
 	res, err := h.getPendingCostsUC.Execute(r.Context(), usecases.GetPendingCostsInput{
+		ActorID:           actor.UserID,
+		ActorRole:         actor.Role,
+		ActorWarehouseIDs: actor.Warehouses,
+		WarehouseID:       warehouseID,
+		CursorSeq:         cursorSeq,
+		Limit:             limit,
+	})
+	if err != nil {
+		response.Error(w, r, err)
+		return
+	}
+
+	items := make([]PendingCostItemResponse, len(res.Items))
+	for i, it := range res.Items {
+		items[i] = PendingCostItemResponse{
+			Seq:             it.Seq,
+			LineID:          it.LineID,
+			DocumentID:      it.DocumentID,
+			WarehouseID:     it.WarehouseID,
+			VariantID:       it.VariantID,
+			ProductName:     it.ProductName,
+			CanonicalKey:    it.CanonicalKey,
+			Quantity:        it.Quantity,
+			ReferenceText:   it.ReferenceText,
+			Supplier:        it.Supplier,
+			CreatedAt:       it.CreatedAt,
+			CreatedByUserID: it.CreatedByUserID,
+		}
+	}
+
+	response.JSON(w, http.StatusOK, ListPendingCostsResponse{
+		Items:      items,
+		NextCursor: res.NextCursor,
+	})
+}
+
+// GetOpeningPendingCosts devuelve la lista de líneas de apertura sin costo (unit_cost IS NULL) dedicadas a Dueño y Administrativo.
+func (h *InventoryHandler) GetOpeningPendingCosts(w http.ResponseWriter, r *http.Request) {
+	actor := middleware.ActorFromContext(r.Context())
+	if actor == nil {
+		response.Error(w, r, apperrors.New(apperrors.CodeUnauthenticated))
+		return
+	}
+
+	var warehouseID *uuid.UUID
+	whParam := strings.TrimSpace(r.URL.Query().Get("warehouse_id"))
+	if whParam != "" {
+		parsed, err := uuid.Parse(whParam)
+		if err != nil {
+			response.Error(w, r, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "warehouse_id inválido"))
+			return
+		}
+		warehouseID = &parsed
+	}
+
+	var cursorSeq int64
+	if cursorParam := strings.TrimSpace(r.URL.Query().Get("cursor")); cursorParam != "" {
+		val, err := strconv.ParseInt(cursorParam, 10, 64)
+		if err != nil {
+			response.Error(w, r, apperrors.NewWithMessage(apperrors.CodeInvalidInput, "cursor inválido"))
+			return
+		}
+		cursorSeq = val
+	}
+
+	limit := 50
+	if limStr := strings.TrimSpace(r.URL.Query().Get("limit")); limStr != "" {
+		if val, err := strconv.Atoi(limStr); err == nil && val > 0 {
+			limit = val
+		}
+	}
+
+	res, err := h.getOpeningPendingCostsUC.Execute(r.Context(), usecases.GetPendingCostsInput{
 		ActorID:           actor.UserID,
 		ActorRole:         actor.Role,
 		ActorWarehouseIDs: actor.Warehouses,
