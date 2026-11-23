@@ -1,9 +1,10 @@
-import { Component, inject } from '@angular/core';
+import { Component, OnInit, effect, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterModule } from '@angular/router';
 import { HealthService } from '../../core/http/health.service';
 import { AuthStore } from '../../core/state/auth.store';
 import { AuthService } from '../../core/services/auth.service';
+import { AlertsStore } from '../../core/state/alerts.store';
 import { Warehouse } from '../../core/models/warehouse.models';
 
 @Component({
@@ -33,6 +34,15 @@ import { Warehouse } from '../../core/models/warehouse.models';
           }
 
           @if (store.isAuthenticated()) {
+            @if (store.canViewCosts()) {
+              <a routerLink="/alertas" class="bell-btn" title="Bandeja de alertas">
+                <span class="bell-icon">🔔</span>
+                @if (alertsStore.unreadCount() > 0) {
+                  <span class="unread-badge">{{ alertsStore.unreadCount() > 99 ? '99+' : alertsStore.unreadCount() }}</span>
+                }
+              </a>
+            }
+
             <div class="warehouse-selector-wrapper">
               <label for="wh-select" class="sr-only">Sede activa</label>
               <select
@@ -70,6 +80,9 @@ import { Warehouse } from '../../core/models/warehouse.models';
             <a routerLink="/catalogo" routerLinkActive="active">Catálogo</a>
             <a routerLink="/inventario" routerLinkActive="active">Inventario</a>
             <a routerLink="/transferencias" routerLinkActive="active">Transferencias</a>
+            @if (store.canViewCosts()) {
+              <a routerLink="/alertas" routerLinkActive="active">Alertas</a>
+            }
             @if (store.canViewHealthDetails()) {
               <a routerLink="/salud" routerLinkActive="active">Salud</a>
             }
@@ -126,6 +139,43 @@ import { Warehouse } from '../../core/models/warehouse.models';
       display: flex;
       align-items: center;
       gap: 0.5rem;
+    }
+    .bell-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 36px;
+      height: 36px;
+      background: #0f172a;
+      border: 1px solid #475569;
+      border-radius: 6px;
+      color: #f8fafc;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .bell-btn:hover {
+      background: #334155;
+    }
+    .bell-icon {
+      font-size: 1.1rem;
+    }
+    .unread-badge {
+      position: absolute;
+      top: -4px;
+      right: -4px;
+      background: #ef4444;
+      color: #ffffff;
+      font-size: 0.65rem;
+      font-weight: 700;
+      border-radius: 9999px;
+      min-width: 16px;
+      height: 16px;
+      padding: 0 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid #1e293b;
     }
     .warehouse-select {
       background: #0f172a;
@@ -231,10 +281,26 @@ import { Warehouse } from '../../core/models/warehouse.models';
     }
   `]
 })
-export class HeaderComponent {
+export class HeaderComponent implements OnInit {
   readonly healthService = inject(HealthService);
   readonly store = inject(AuthStore);
+  readonly alertsStore = inject(AlertsStore);
   private readonly authService = inject(AuthService);
+
+  constructor() {
+    effect(() => {
+      if (this.store.isAuthenticated() && this.store.canViewCosts()) {
+        this.store.activeWarehouse();
+        this.alertsStore.loadUnreadCount();
+      }
+    });
+  }
+
+  ngOnInit(): void {
+    if (this.store.isAuthenticated() && this.store.canViewCosts()) {
+      this.alertsStore.loadUnreadCount();
+    }
+  }
 
   roleLabel(): string {
     const r = this.store.role();

@@ -52,6 +52,12 @@ export const routes: Routes = [
     loadChildren: () => import('./features/transfers/transfers.routes').then((m) => m.TRANSFERS_ROUTES)
   },
   {
+    path: 'alertas',
+    canActivate: [authGuard, roleGuard],
+    data: { roles: ['dueño', 'administrativo'] },
+    loadChildren: () => import('./features/alerts/alerts.routes').then((m) => m.ALERTS_ROUTES)
+  },
+  {
     path: '**',
     redirectTo: ''
   }

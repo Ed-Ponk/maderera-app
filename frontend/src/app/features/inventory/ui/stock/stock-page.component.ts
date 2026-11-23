@@ -80,12 +80,14 @@ import { AuthStore } from '../../../../core/state/auth.store';
             </button>
           </div>
 
-          <div class="flex gap-2">
+          <div class="flex flex-wrap gap-2">
             @if (canAdjust()) {
               <a routerLink="/inventario/ajustes/nuevo" class="text-amber-800 hover:underline">Ajustar</a>
               <a routerLink="/inventario/cortes/nuevo" class="text-amber-800 hover:underline">Corte</a>
             }
-            @if (authStore.canViewHealthDetails()) {
+            @if (authStore.canViewCosts()) {
+              <a routerLink="/inventario/carga-inicial" class="text-amber-800 hover:underline">Carga Inicial</a>
+              <a routerLink="/inventario/aperturas/costos-pendientes" class="text-amber-800 hover:underline">Aperturas</a>
               <a routerLink="/inventario/costos-pendientes" class="text-amber-800 hover:underline">Pendientes</a>
               <a routerLink="/inventario/stock/no-regularizado" class="text-rose-700 hover:underline">Negativos</a>
             }

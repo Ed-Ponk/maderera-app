@@ -52,6 +52,18 @@ export const INVENTORY_ROUTES: Routes = [
     data: { roles: ['dueño', 'administrativo'] }
   },
   {
+    path: 'aperturas/costos-pendientes',
+    loadComponent: () => import('./ui/opening-pending-costs/opening-pending-costs-page.component').then((m) => m.OpeningPendingCostsPageComponent),
+    canActivate: [authGuard, passwordChangeGuard, roleGuard],
+    data: { roles: ['dueño', 'administrativo'] }
+  },
+  {
+    path: 'carga-inicial',
+    loadComponent: () => import('./ui/initial-import/initial-import-page.component').then((m) => m.InitialImportPageComponent),
+    canActivate: [authGuard, passwordChangeGuard, roleGuard],
+    data: { roles: ['dueño', 'administrativo'] }
+  },
+  {
     path: 'stock/no-regularizado',
     loadComponent: () => import('./ui/unregularized/unregularized-page.component').then((m) => m.UnregularizedPageComponent),
     canActivate: [authGuard, passwordChangeGuard, roleGuard],

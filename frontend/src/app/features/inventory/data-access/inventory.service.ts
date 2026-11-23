@@ -91,6 +91,20 @@ export class InventoryService {
     return this.http.get<ListPendingCostsResponse>('/api/v1/inventory/pending-costs', { params });
   }
 
+  getOpeningPendingCosts(warehouseId?: string, cursorSeq?: number, limit?: number): Observable<ListPendingCostsResponse> {
+    let params = new HttpParams();
+    if (warehouseId) {
+      params = params.set('warehouse_id', warehouseId);
+    }
+    if (cursorSeq !== undefined && cursorSeq > 0) {
+      params = params.set('cursor', cursorSeq.toString());
+    }
+    if (limit !== undefined && limit > 0) {
+      params = params.set('limit', limit.toString());
+    }
+    return this.http.get<ListPendingCostsResponse>('/api/v1/inventory/openings/pending-costs', { params });
+  }
+
   completeLineCost(lineId: string, unitCost: string, idempotencyKey: string): Observable<CompleteCostResponse> {
     const headers = new HttpHeaders({
       'Content-Type': 'application/json',

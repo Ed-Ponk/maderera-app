@@ -177,3 +177,41 @@ export interface CutResponse {
   is_replay?: boolean;
 }
 
+export type BatchStatus = 'validando' | 'vista_previa' | 'confirmado' | 'fallido' | 'cancelado';
+
+export interface RowErrorDTO {
+  row_number: number;
+  raw_data: Record<string, any>;
+  error_code: string;
+  error_message: string;
+}
+
+export interface ImportSummary {
+  total_rows: number;
+  valid_rows: number;
+  error_rows: number;
+  total_pieces: number;
+  total_volume_pt: string;
+  total_volume_m2: string;
+  total_cost: string;
+}
+
+export interface ValidateImportResult {
+  batch_id: string;
+  status: BatchStatus;
+  file_name: string;
+  total_rows: number;
+  valid_rows: number;
+  error_rows: number;
+  errors?: RowErrorDTO[];
+  summary?: ImportSummary;
+}
+
+export interface ConfirmImportResult {
+  batch_id: string;
+  document_id: string;
+  total_lines: number;
+  created_at: string;
+}
+
+
