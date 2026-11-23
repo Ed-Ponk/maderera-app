@@ -44,4 +44,14 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-E
         GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${DB_APP_USER:-maderera_app};
     ALTER DEFAULT PRIVILEGES FOR ROLE ${DB_MIGRATOR_USER:-maderera_migrator} IN SCHEMA public
         GRANT USAGE, SELECT ON SEQUENCES TO ${DB_APP_USER:-maderera_app};
+
+    -- Salvaguarda de inmutabilidad estricta sobre audit_log (append-only)
+    DO \$\$
+    BEGIN
+        IF EXISTS (SELECT FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'audit_log') THEN
+            REVOKE UPDATE, DELETE, TRUNCATE ON TABLE audit_log FROM ${DB_APP_USER:-maderera_app};
+            GRANT SELECT, INSERT ON TABLE audit_log TO ${DB_APP_USER:-maderera_app};
+        END IF;
+    END
+    \$\$;
 EOSQL

@@ -1,0 +1,199 @@
+# deploy/compose.prod.yml
+# Arquitectura de Produccion para Maderera San Judas Tadeo
+# Monolito modular contenerizado con aislamiento estricto de red y privilegios
+
+services:
+  # ---------------------------------------------------------------------------
+  # 1. Reverse Proxy Caddy: Unico servicio que expone puertos al exterior
+  # ---------------------------------------------------------------------------
+  caddy:
+    image: caddy:2.8-alpine
+    container_name: maderera_caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - DOMAIN=${DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../frontend/dist/browser:/var/www/maderera/browser:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - web_net
+    depends_on:
+      api:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: ${CADDY_MEM_LIMIT:-150M}
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ---------------------------------------------------------------------------
+  # 2. Servicio de Migraciones (One-Off: Corre antes que la API y debe terminar OK)
+  # ---------------------------------------------------------------------------
+  migrate:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    image: ${DOCKER_REGISTRY:-maderera}/api:${IMAGE_TAG:-latest}
+    container_name: maderera_migrate
+    restart: "no"
+    command: ["--migrate-only"]
+    environment:
+      - DATABASE_URL_MIGRATOR=postgres://${DB_MIGRATOR_USER:-maderera_migrator}:${DB_MIGRATOR_PASSWORD}@db:5432/${DB_NAME:-maderera_db}?sslmode=disable
+      - ENVIRONMENT=${ENVIRONMENT:-production}
+    networks:
+      - backend_net
+    depends_on:
+      db:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+
+  # ---------------------------------------------------------------------------
+  # 3. Backend API en Go: Corre SOLO con permisos minimos (maderera_app)
+  # ---------------------------------------------------------------------------
+  api:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    image: ${DOCKER_REGISTRY:-maderera}/api:${IMAGE_TAG:-latest}
+    container_name: maderera_api
+    restart: unless-stopped
+    environment:
+      - HTTP_PORT=8080
+      - ENVIRONMENT=${ENVIRONMENT:-production}
+      - DATABASE_URL=postgres://${DB_APP_USER:-maderera_app}:${DB_APP_PASSWORD}@db:5432/${DB_NAME:-maderera_db}?sslmode=disable
+      - JWT_SECRET=${JWT_SECRET}
+      - INITIAL_OWNER_EMAIL=${INITIAL_OWNER_EMAIL:-dueno@madererasjt.pe}
+      - INITIAL_OWNER_PASSWORD=${INITIAL_OWNER_PASSWORD}
+      - TRUSTED_PROXIES=${TRUSTED_PROXIES:-127.0.0.1/32,172.16.0.0/12}
+    networks:
+      - web_net
+      - backend_net
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/v1/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: ${API_MEM_LIMIT:-400M}
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ---------------------------------------------------------------------------
+  # 4. Base de Datos Transaccional PostgreSQL 16 con btree_gist (Sin puertos expuestos)
+  # ---------------------------------------------------------------------------
+  db:
+    image: postgres:16-alpine
+    container_name: maderera_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-maderera_db}
+      POSTGRES_USER: ${DB_ROOT_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_ROOT_PASSWORD}
+      DB_MIGRATOR_USER: ${DB_MIGRATOR_USER:-maderera_migrator}
+      DB_MIGRATOR_PASSWORD: ${DB_MIGRATOR_PASSWORD}
+      DB_APP_USER: ${DB_APP_USER:-maderera_app}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./postgres/01-extensions.sql:/docker-entrypoint-initdb.d/01-extensions.sql:ro
+      - ./postgres/02-init-roles.sh:/docker-entrypoint-initdb.d/02-init-roles.sh:ro
+    networks:
+      - backend_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_ROOT_USER:-postgres} -d ${DB_NAME:-maderera_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: ${DB_MEM_LIMIT:-600M}
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ---------------------------------------------------------------------------
+  # 5. Servicio Automatico de Respaldo Cifrado Diario y Verificacion Heartbeat
+  # ---------------------------------------------------------------------------
+  backup:
+    build:
+      context: ./backup
+      dockerfile: Dockerfile
+    image: ${DOCKER_REGISTRY:-maderera}/backup:${IMAGE_TAG:-latest}
+    container_name: maderera_backup
+    restart: unless-stopped
+    environment:
+      - DB_NAME=${DB_NAME:-maderera_db}
+      - DB_HOST=db
+      - DB_PORT=5432
+      - DB_MIGRATOR_USER=${DB_MIGRATOR_USER:-maderera_migrator}
+      - DB_MIGRATOR_PASSWORD=${DB_MIGRATOR_PASSWORD}
+      - BACKUP_AGE_PUBLIC_KEY=${BACKUP_AGE_PUBLIC_KEY}
+      - BACKUP_REMOTE_DEST=${BACKUP_REMOTE_DEST:-none}
+      - BACKUP_HEARTBEAT_URL=${BACKUP_HEARTBEAT_URL:-}
+    volumes:
+      - backup_data:/backups
+    networks:
+      - backend_net
+    depends_on:
+      db:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: ${BACKUP_MEM_LIMIT:-150M}
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+# -----------------------------------------------------------------------------
+# Redes y Volumenes
+# -----------------------------------------------------------------------------
+networks:
+  web_net:
+    driver: bridge
+  backend_net:
+    driver: bridge
+
+volumes:
+  pg_data:
+    name: maderera_pg_data
+  caddy_data:
+    name: maderera_caddy_data
+  caddy_config:
+    name: maderera_caddy_config
+  backup_data:
+    name: maderera_backup_data

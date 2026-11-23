@@ -31,6 +31,50 @@ func main() {
 	recoverOwner := flag.String("recover-owner", "", "Genera una contrasena temporal de emergencia para el dueno y finaliza")
 	flag.Parse()
 
+	// Caso de ejecucion exclusiva para servicio de migraciones (rol maderera_migrator)
+	if *migrateOnly {
+		migratorURL := os.Getenv("DATABASE_URL_MIGRATOR")
+		if migratorURL == "" {
+			pass := os.Getenv("DB_MIGRATOR_PASSWORD")
+			if pass != "" {
+				user := os.Getenv("DB_MIGRATOR_USER")
+				if user == "" {
+					user = "maderera_migrator"
+				}
+				host := os.Getenv("DB_HOST")
+				if host == "" {
+					host = "127.0.0.1"
+				}
+				port := os.Getenv("DB_PORT")
+				if port == "" {
+					port = "5432"
+				}
+				name := os.Getenv("DB_NAME")
+				if name == "" {
+					name = "maderera_db"
+				}
+				ssl := os.Getenv("DB_SSLMODE")
+				if ssl == "" {
+					ssl = "disable"
+				}
+				migratorURL = fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s", user, pass, host, port, name, ssl)
+			}
+		}
+
+		logger := logging.Setup(os.Getenv("ENVIRONMENT"))
+		if migratorURL == "" {
+			logger.Error("DATABASE_URL_MIGRATOR o DB_MIGRATOR_PASSWORD es requerida para ejecutar migraciones")
+			os.Exit(1)
+		}
+		logger.Info("Iniciando ejecucion de migraciones de base de datos con rol maderera_migrator...")
+		if err := db.RunMigrations(migratorURL, migrations.FS); err != nil {
+			logger.Error("Fallo critico al aplicar migraciones", slog.Any("error", err))
+			os.Exit(1)
+		}
+		logger.Info("Migraciones aplicadas exitosamente.")
+		os.Exit(0)
+	}
+
 	cfg, err := config.Load()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error cargando configuracion: %v\n", err)
@@ -38,21 +82,6 @@ func main() {
 	}
 
 	logger := logging.Setup(cfg.Environment)
-
-	// Caso de ejecucion exclusiva para servicio de migraciones (rol maderera_migrator)
-	if *migrateOnly {
-		if cfg.DatabaseURLMigrator == "" {
-			logger.Error("DATABASE_URL_MIGRATOR es requerida para ejecutar migraciones")
-			os.Exit(1)
-		}
-		logger.Info("Iniciando ejecucion de migraciones de base de datos...")
-		if err := db.RunMigrations(cfg.DatabaseURLMigrator, migrations.FS); err != nil {
-			logger.Error("Fallo critico al aplicar migraciones", slog.Any("error", err))
-			os.Exit(1)
-		}
-		logger.Info("Migraciones aplicadas exitosamente.")
-		os.Exit(0)
-	}
 
 	ctx := context.Background()
 	var pool *pgxpool.Pool
