@@ -92,10 +92,10 @@ export class AuthService {
     );
   }
 
-  changePassword(oldPassword: string, newPassword: string): Observable<{ status: string }> {
+  changePassword(currentPassword: string, newPassword: string): Observable<{ status: string }> {
     return this.http.post<{ status: string }>(
       '/api/v1/auth/change-password',
-      { old_password: oldPassword, new_password: newPassword }
+      { current_password: currentPassword, new_password: newPassword }
     ).pipe(
       tap(() => {
         const u = this.store.user();

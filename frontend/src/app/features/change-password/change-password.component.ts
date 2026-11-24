@@ -2,6 +2,8 @@ import { Component, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../core/services/auth.service';
+import { PASSWORD_POLICY, validatePasswordPolicy } from '../../core/constants/password-policy.constant';
+import { getAuthErrorMessage } from '../../core/utils/auth-error-mapper';
 
 @Component({
   selector: 'app-change-password',
@@ -42,7 +44,7 @@ import { AuthService } from '../../core/services/auth.service';
               autocomplete="new-password"
               required
               [(ngModel)]="newPassword"
-              placeholder="Mínimo 8 caracteres, letra y número"
+              placeholder="Mínimo 12 caracteres, mayúscula, minúscula, número y símbolo"
               class="form-control"
             />
           </div>
@@ -64,9 +66,11 @@ import { AuthService } from '../../core/services/auth.service';
           <div class="policy-card">
             <p class="policy-title">Requisitos de la contraseña:</p>
             <ul>
-              <li [class.valid]="hasMinLength()">Al menos 8 caracteres</li>
-              <li [class.valid]="hasLetter()">Al menos una letra</li>
+              <li [class.valid]="hasMinLength()">Al menos {{ minLength }} caracteres</li>
+              <li [class.valid]="hasUpper()">Al menos una letra mayúscula</li>
+              <li [class.valid]="hasLower()">Al menos una letra minúscula</li>
               <li [class.valid]="hasDigit()">Al menos un número</li>
+              <li [class.valid]="hasSymbol()">Al menos un símbolo (ej. !&#64;#$%^&*)</li>
               <li [class.valid]="passwordsMatch() && confirmPassword.length > 0">Las contraseñas coinciden</li>
             </ul>
           </div>
@@ -223,6 +227,8 @@ import { AuthService } from '../../core/services/auth.service';
 export class ChangePasswordComponent {
   private readonly authService = inject(AuthService);
 
+  readonly minLength = PASSWORD_POLICY.minLength;
+
   currentPassword = '';
   newPassword = '';
   confirmPassword = '';
@@ -230,28 +236,36 @@ export class ChangePasswordComponent {
   errorMessage = signal<string | null>(null);
 
   hasMinLength(): boolean {
-    return this.newPassword.length >= 8;
+    return this.newPassword.length >= PASSWORD_POLICY.minLength;
   }
 
-  hasLetter(): boolean {
-    return /[a-zA-Z]/.test(this.newPassword);
+  hasUpper(): boolean {
+    return /[A-Z]/.test(this.newPassword);
+  }
+
+  hasLower(): boolean {
+    return /[a-z]/.test(this.newPassword);
   }
 
   hasDigit(): boolean {
     return /[0-9]/.test(this.newPassword);
   }
 
+  hasSymbol(): boolean {
+    return /[\p{P}\p{S}]/u.test(this.newPassword);
+  }
+
   passwordsMatch(): boolean {
-    return this.newPassword === this.confirmPassword;
+    return this.newPassword.length > 0 && this.newPassword === this.confirmPassword;
   }
 
   isFormValid(): boolean {
+    const policyResult = validatePasswordPolicy(this.newPassword);
     return (
-      this.currentPassword.length > 0 &&
-      this.hasMinLength() &&
-      this.hasLetter() &&
-      this.hasDigit() &&
-      this.passwordsMatch()
+      this.currentPassword.trim().length > 0 &&
+      policyResult.valid &&
+      this.passwordsMatch() &&
+      this.confirmPassword.length > 0
     );
   }
 
@@ -267,7 +281,7 @@ export class ChangePasswordComponent {
       },
       error: (err) => {
         this.isLoading.set(false);
-        this.errorMessage.set(err.error?.message || 'Error al actualizar contraseña.');
+        this.errorMessage.set(getAuthErrorMessage(err, 'change-password'));
       }
     });
   }

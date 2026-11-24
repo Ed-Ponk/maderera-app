@@ -1,6 +1,9 @@
 package auth_test
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -147,5 +150,32 @@ func TestGenerateSecureTemporaryPassword(t *testing.T) {
 		if err := auth.ValidatePasswordPolicy(pwd); err != nil {
 			t.Errorf("clave temporal generada no cumple politica de contraseñas: %v (%s)", err, pwd)
 		}
+	}
+}
+
+func TestPasswordPolicy_FrontendParity_NoDivergence(t *testing.T) {
+	// Ruta hacia la constante de política de contraseña en el frontend
+	targetPath := filepath.Join("..", "..", "..", "frontend", "src", "app", "core", "constants", "password-policy.constant.ts")
+	content, err := os.ReadFile(targetPath)
+	if err != nil {
+		t.Fatalf("no se pudo leer la politica de contraseñas de frontend: %v", err)
+	}
+	tsSource := string(content)
+
+	// Comprueba que no diverjan las reglas fundamentales
+	if !strings.Contains(tsSource, "minLength: 12") {
+		t.Errorf("divergencia detectada: frontend no exige minLength: 12")
+	}
+	if !strings.Contains(tsSource, "requireUppercase: true") {
+		t.Errorf("divergencia detectada: frontend no exige requireUppercase: true")
+	}
+	if !strings.Contains(tsSource, "requireLowercase: true") {
+		t.Errorf("divergencia detectada: frontend no exige requireLowercase: true")
+	}
+	if !strings.Contains(tsSource, "requireDigit: true") {
+		t.Errorf("divergencia detectada: frontend no exige requireDigit: true")
+	}
+	if !strings.Contains(tsSource, "requireSymbol: true") {
+		t.Errorf("divergencia detectada: frontend no exige requireSymbol: true")
 	}
 }
