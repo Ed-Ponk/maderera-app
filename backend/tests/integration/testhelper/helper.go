@@ -57,14 +57,11 @@ func SetupTestEnv(t *testing.T) *TestEnv {
 		return nil
 	}
 
-	testDB, err := testdb.SetupPostgres(ctx)
+	testDB, err := testdb.SetupTestDatabase(t)
 	if err != nil {
 		t.Fatalf("FALLO CRITICO: Docker no es accesible para pruebas de integracion y SKIP_INTEGRATION no esta activo (en CI esta prohibido omitir): %v", err)
 		return nil
 	}
-	t.Cleanup(func() {
-		_ = testDB.Container.Terminate(ctx)
-	})
 
 	pool := testDB.Pool
 	if pool == nil {
@@ -73,10 +70,10 @@ func SetupTestEnv(t *testing.T) *TestEnv {
 		if err != nil {
 			t.Fatalf("error conectando como maderera_app: %v", err)
 		}
+		t.Cleanup(func() {
+			pool.Close()
+		})
 	}
-	t.Cleanup(func() {
-		pool.Close()
-	})
 
 	cfg := &config.Config{
 		Environment:        "test",
