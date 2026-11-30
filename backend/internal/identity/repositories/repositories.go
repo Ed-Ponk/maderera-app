@@ -28,13 +28,18 @@ type DBTX interface {
 
 type UserRepository interface {
 	GetByID(ctx context.Context, id uuid.UUID) (*domain.User, error)
+	GetByIDForUpdateWithTx(ctx context.Context, tx DBTX, id uuid.UUID) (*domain.User, error)
 	GetSessionUser(ctx context.Context, id uuid.UUID) (*middleware.SessionUser, error)
 	GetByEmail(ctx context.Context, email string) (*domain.User, error)
+	GetByEmailForUpdateWithTx(ctx context.Context, tx DBTX, email string) (*domain.User, error)
 	Count(ctx context.Context) (int, error)
 	Create(ctx context.Context, user *domain.User) error
 	UpdatePassword(ctx context.Context, id uuid.UUID, newHash string, mustChange bool) error
+	UpdatePasswordWithTx(ctx context.Context, tx DBTX, id uuid.UUID, newHash string, mustChange bool) error
 	IncrementTokenVersion(ctx context.Context, id uuid.UUID) (int, error)
+	IncrementTokenVersionWithTx(ctx context.Context, tx DBTX, id uuid.UUID) (int, error)
 	GetUserWarehouses(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error)
+	GetUserWarehousesWithTx(ctx context.Context, tx DBTX, userID uuid.UUID) ([]uuid.UUID, error)
 	AssignUserWarehouses(ctx context.Context, userID uuid.UUID, warehouseIDs []uuid.UUID) error
 	UpdateRole(ctx context.Context, id uuid.UUID, newRole string) error
 	ReplaceUserWarehouses(ctx context.Context, userID uuid.UUID, warehouseIDs []uuid.UUID) error
@@ -70,13 +75,24 @@ func (r *pgxUserRepository) GetSessionUser(ctx context.Context, id uuid.UUID) (*
 }
 
 func (r *pgxUserRepository) GetByID(ctx context.Context, id uuid.UUID) (*domain.User, error) {
+	return r.getByID(ctx, r.pool, id, false)
+}
+
+func (r *pgxUserRepository) GetByIDForUpdateWithTx(ctx context.Context, tx DBTX, id uuid.UUID) (*domain.User, error) {
+	return r.getByID(ctx, tx, id, true)
+}
+
+func (r *pgxUserRepository) getByID(ctx context.Context, q DBTX, id uuid.UUID, forUpdate bool) (*domain.User, error) {
 	query := `
 		SELECT id, email, full_name, password_hash, role_id, is_active, must_change_password, token_version, created_at, updated_at
 		FROM users
 		WHERE id = $1
 	`
+	if forUpdate {
+		query += " FOR UPDATE"
+	}
 	var u domain.User
-	err := r.pool.QueryRow(ctx, query, id).Scan(
+	err := q.QueryRow(ctx, query, id).Scan(
 		&u.ID, &u.Email, &u.FullName, &u.PasswordHash, &u.RoleID,
 		&u.IsActive, &u.MustChangePassword, &u.TokenVersion,
 		&u.CreatedAt, &u.UpdatedAt,
@@ -91,13 +107,24 @@ func (r *pgxUserRepository) GetByID(ctx context.Context, id uuid.UUID) (*domain.
 }
 
 func (r *pgxUserRepository) GetByEmail(ctx context.Context, email string) (*domain.User, error) {
+	return r.getByEmail(ctx, r.pool, email, false)
+}
+
+func (r *pgxUserRepository) GetByEmailForUpdateWithTx(ctx context.Context, tx DBTX, email string) (*domain.User, error) {
+	return r.getByEmail(ctx, tx, email, true)
+}
+
+func (r *pgxUserRepository) getByEmail(ctx context.Context, q DBTX, email string, forUpdate bool) (*domain.User, error) {
 	query := `
 		SELECT id, email, full_name, password_hash, role_id, is_active, must_change_password, token_version, created_at, updated_at
 		FROM users
 		WHERE LOWER(email) = LOWER($1)
 	`
+	if forUpdate {
+		query += " FOR UPDATE"
+	}
 	var u domain.User
-	err := r.pool.QueryRow(ctx, query, email).Scan(
+	err := q.QueryRow(ctx, query, email).Scan(
 		&u.ID, &u.Email, &u.FullName, &u.PasswordHash, &u.RoleID,
 		&u.IsActive, &u.MustChangePassword, &u.TokenVersion,
 		&u.CreatedAt, &u.UpdatedAt,
@@ -139,12 +166,16 @@ func (r *pgxUserRepository) Create(ctx context.Context, u *domain.User) error {
 }
 
 func (r *pgxUserRepository) UpdatePassword(ctx context.Context, id uuid.UUID, newHash string, mustChange bool) error {
+	return r.UpdatePasswordWithTx(ctx, r.pool, id, newHash, mustChange)
+}
+
+func (r *pgxUserRepository) UpdatePasswordWithTx(ctx context.Context, tx DBTX, id uuid.UUID, newHash string, mustChange bool) error {
 	query := `
 		UPDATE users
 		SET password_hash = $2, must_change_password = $3, updated_at = now()
 		WHERE id = $1
 	`
-	_, err := r.pool.Exec(ctx, query, id, newHash, mustChange)
+	_, err := tx.Exec(ctx, query, id, newHash, mustChange)
 	if err != nil {
 		return fmt.Errorf("error actualizando contrasena de usuario: %w", err)
 	}
@@ -152,6 +183,10 @@ func (r *pgxUserRepository) UpdatePassword(ctx context.Context, id uuid.UUID, ne
 }
 
 func (r *pgxUserRepository) IncrementTokenVersion(ctx context.Context, id uuid.UUID) (int, error) {
+	return r.IncrementTokenVersionWithTx(ctx, r.pool, id)
+}
+
+func (r *pgxUserRepository) IncrementTokenVersionWithTx(ctx context.Context, tx DBTX, id uuid.UUID) (int, error) {
 	query := `
 		UPDATE users
 		SET token_version = token_version + 1, updated_at = now()
@@ -159,7 +194,7 @@ func (r *pgxUserRepository) IncrementTokenVersion(ctx context.Context, id uuid.U
 		RETURNING token_version
 	`
 	var newVersion int
-	err := r.pool.QueryRow(ctx, query, id).Scan(&newVersion)
+	err := tx.QueryRow(ctx, query, id).Scan(&newVersion)
 	if err != nil {
 		return 0, fmt.Errorf("error incrementando token_version: %w", err)
 	}
@@ -167,8 +202,12 @@ func (r *pgxUserRepository) IncrementTokenVersion(ctx context.Context, id uuid.U
 }
 
 func (r *pgxUserRepository) GetUserWarehouses(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
+	return r.GetUserWarehousesWithTx(ctx, r.pool, userID)
+}
+
+func (r *pgxUserRepository) GetUserWarehousesWithTx(ctx context.Context, tx DBTX, userID uuid.UUID) ([]uuid.UUID, error) {
 	query := `SELECT warehouse_id FROM user_warehouses WHERE user_id = $1`
-	rows, err := r.pool.Query(ctx, query, userID)
+	rows, err := tx.Query(ctx, query, userID)
 	if err != nil {
 		return nil, fmt.Errorf("error consultando sedes del usuario: %w", err)
 	}
@@ -622,6 +661,7 @@ type RefreshTokenRepository interface {
 	RevokeFamily(ctx context.Context, familyID uuid.UUID) error
 	RevokeFamilyWithTx(ctx context.Context, tx DBTX, familyID uuid.UUID) error
 	RevokeAllForUser(ctx context.Context, userID uuid.UUID) error
+	RevokeAllForUserWithTx(ctx context.Context, tx DBTX, userID uuid.UUID) error
 	GetLatestActiveChildInFamily(ctx context.Context, tx DBTX, familyID uuid.UUID) (*domain.RefreshToken, error)
 }
 
@@ -707,12 +747,16 @@ func (r *pgxRefreshTokenRepository) RevokeFamilyWithTx(ctx context.Context, tx D
 }
 
 func (r *pgxRefreshTokenRepository) RevokeAllForUser(ctx context.Context, userID uuid.UUID) error {
+	return r.RevokeAllForUserWithTx(ctx, r.pool, userID)
+}
+
+func (r *pgxRefreshTokenRepository) RevokeAllForUserWithTx(ctx context.Context, tx DBTX, userID uuid.UUID) error {
 	query := `
 		UPDATE refresh_tokens
 		SET is_revoked = true
-		WHERE user_id = $1
+		WHERE user_id = $1 AND is_revoked = false
 	`
-	_, err := r.pool.Exec(ctx, query, userID)
+	_, err := tx.Exec(ctx, query, userID)
 	if err != nil {
 		return fmt.Errorf("error revocando tokens del usuario: %w", err)
 	}

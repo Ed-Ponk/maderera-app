@@ -12,7 +12,17 @@ describe('ChangePasswordComponent - Política de Contraseña y Manejo de Errores
 
   beforeEach(async () => {
     authServiceMock = {
-      changePassword: jest.fn().mockReturnValue(of({ status: 'ok' }))
+      changePassword: jest.fn().mockReturnValue(of({
+        access_token: 'new-jwt-token',
+        user: {
+          id: 'u1',
+          email: 'user@sjt.pe',
+          full_name: 'Usuario',
+          role: 'ventas',
+          must_change_password: false,
+          warehouses: []
+        }
+      }))
     };
 
     await TestBed.configureTestingModule({

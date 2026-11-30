@@ -1,37 +1,59 @@
+import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { HttpRequest, HttpErrorResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
-import { of, throwError, Observable, firstValueFrom } from 'rxjs';
-import { authInterceptor } from './auth.interceptor';
-import { AuthStore } from '../state/auth.store';
-import { AuthService } from '../services/auth.service';
+import { NEVER } from 'rxjs';
+import { httpInterceptors } from '../../app.config';
 import { AuthBroadcastService } from '../services/auth.broadcast';
+import { AuthService } from '../services/auth.service';
+import { AuthStore } from '../state/auth.store';
 
-describe('authInterceptor', () => {
+describe('authInterceptor con la cadena real de interceptores', () => {
+  let http: HttpClient;
+  let httpMock: HttpTestingController;
   let store: AuthStore;
-  let authServiceMock: { refreshToken: jest.Mock };
-  let broadcastMock: { notifySessionRevoked: jest.Mock };
+  let broadcastMock: { onEvent: jest.Mock; notifyLogout: jest.Mock; notifySessionRevoked: jest.Mock };
   let routerMock: { navigate: jest.Mock };
 
+  const unauthorized = () => ({
+    error: { code: 'unauthorized', message: 'Token expirado' }
+  });
+
+  const sessionPayload = (accessToken: string) => ({
+    access_token: accessToken,
+    user: {
+      id: 'u1',
+      email: 'd@sjt.pe',
+      full_name: 'Dueño',
+      role: 'dueño',
+      must_change_password: false,
+      warehouses: []
+    }
+  });
+
   beforeEach(() => {
-    authServiceMock = { refreshToken: jest.fn() };
-    broadcastMock = { notifySessionRevoked: jest.fn() };
+    broadcastMock = {
+      onEvent: jest.fn().mockReturnValue(NEVER),
+      notifyLogout: jest.fn(),
+      notifySessionRevoked: jest.fn()
+    };
     routerMock = { navigate: jest.fn() };
 
     TestBed.configureTestingModule({
       providers: [
+        provideHttpClient(withInterceptors(httpInterceptors)),
+        provideHttpClientTesting(),
         AuthStore,
-        { provide: AuthService, useValue: authServiceMock },
-        { provide: AuthBroadcastService, useValue: broadcastMock },
-        { provide: Router, useValue: routerMock }
+        AuthService,
+        { provide: Router, useValue: routerMock },
+        { provide: AuthBroadcastService, useValue: broadcastMock }
       ]
     });
 
+    http = TestBed.inject(HttpClient);
+    httpMock = TestBed.inject(HttpTestingController);
     store = TestBed.inject(AuthStore);
-  });
-
-  it('adjunta Bearer token y X-Warehouse-Id si existen en el store', (done) => {
-    store.setSession('real-jwt-token-xyz', {
+    store.setSession('expired-token', {
       id: 'u1',
       email: 'd@sjt.pe',
       fullName: 'Dueño',
@@ -39,75 +61,179 @@ describe('authInterceptor', () => {
       mustChangePassword: false,
       warehouses: []
     });
-    store.setActiveWarehouse({
+    store.setWarehouses([{
       id: 'wh-paita-uuid',
       code: 'PAITA',
       name: 'Paita',
       address: '',
       is_main: true,
       is_active: true
-    });
-
-    const originalReq = new HttpRequest('GET', '/api/v1/health');
-    const nextHandler = (req: HttpRequest<any>) => {
-      expect(req.headers.get('Authorization')).toBe('Bearer real-jwt-token-xyz');
-      expect(req.headers.get('X-Warehouse-Id')).toBe('wh-paita-uuid');
-      done();
-      return of({} as any);
-    };
-
-    TestBed.runInInjectionContext(() => authInterceptor(originalReq, nextHandler).subscribe());
+    }]);
   });
 
-  it('no reintenta si el 401 proviene de /api/v1/auth/refresh (protección bucle)', (done) => {
-    const refreshReq = new HttpRequest('POST', '/api/v1/auth/refresh', {});
-    const nextHandler = () => throwError(() => new HttpErrorResponse({ status: 401, statusText: 'Unauthorized' }));
-
-    TestBed.runInInjectionContext(() => {
-      authInterceptor(refreshReq, nextHandler).subscribe({
-        error: () => {
-          expect(authServiceMock.refreshToken).not.toHaveBeenCalled();
-          expect(store.isAuthenticated()).toBe(false);
-          expect(routerMock.navigate).toHaveBeenCalledWith(['/login']);
-          done();
-        }
-      });
-    });
+  afterEach(() => {
+    httpMock.verify();
   });
 
-  it('single-flight: peticiones concurrentes con 401 ejecutan un solo refresh y reintentan ambas', async () => {
-    let refreshCalls = 0;
-    authServiceMock.refreshToken.mockImplementation(() => {
-      refreshCalls++;
-      return new Observable((sub) => {
-        setTimeout(() => {
-          sub.next({ access_token: 'new-shared-token-456' });
-          sub.complete();
-        }, 20);
-      });
+  it('renueva la sesión y reintenta una petición protegida que recibe 401 en la cadena real', () => {
+    let received: unknown;
+    http.get('/api/v1/resource').subscribe((value) => {
+      received = value;
     });
 
-    const retriedTokens: string[] = [];
-    const handleRequest = (url: string) => {
-      const req = new HttpRequest('GET', url);
-      const nextHandler = (r: HttpRequest<any>) => {
-        if (!r.headers.has('X-Refresh-Retry')) {
-          return throwError(() => new HttpErrorResponse({ status: 401, statusText: 'Unauthorized' }));
-        }
-        retriedTokens.push(r.headers.get('Authorization') || '');
-        return of({ status: 200 } as any);
-      };
-      return TestBed.runInInjectionContext(() => authInterceptor(req, nextHandler));
-    };
+    const original = httpMock.expectOne('/api/v1/resource');
+    expect(original.request.headers.get('Authorization')).toBe('Bearer expired-token');
+    expect(original.request.headers.get('X-Warehouse-Id')).toBe('wh-paita-uuid');
+    original.flush(unauthorized(), { status: 401, statusText: 'Unauthorized' });
 
-    const obs1 = handleRequest('/api/v1/resource-1');
-    const obs2 = handleRequest('/api/v1/resource-2');
+    const refresh = httpMock.expectOne('/api/v1/auth/refresh');
+    expect(refresh.request.method).toBe('POST');
+    refresh.flush(sessionPayload('new-access-token'));
 
-    await Promise.all([firstValueFrom(obs1), firstValueFrom(obs2)]);
+    const retry = httpMock.expectOne('/api/v1/resource');
+    expect(retry.request.headers.get('Authorization')).toBe('Bearer new-access-token');
+    retry.flush({ ok: true });
 
-    expect(refreshCalls).toBe(1);
-    expect(retriedTokens.length).toBe(2);
-    expect(retriedTokens[0]).toBe('Bearer new-shared-token-456');
-    expect(retriedTokens[1]).toBe('Bearer new-shared-token-456');
+    expect(received).toEqual({ ok: true });
+    expect(store.accessToken()).toBe('new-access-token');
+    expect(httpMock.match('/api/v1/auth/refresh')).toHaveLength(0);
+  });
+
+  it('no dispara refresh ante un 401 de login', () => {
+    let capturedStatus: number | undefined;
+    http.post('/api/v1/auth/login', { email: 'd@sjt.pe' }).subscribe({
+      error: (error: { status?: number }) => {
+        capturedStatus = error.status;
+      }
+    });
+
+    const request = httpMock.expectOne('/api/v1/auth/login');
+    request.flush(unauthorized(), { status: 401, statusText: 'Unauthorized' });
+
+    expect(capturedStatus).toBe(401);
+    expect(httpMock.match('/api/v1/auth/refresh')).toHaveLength(0);
+    expect(routerMock.navigate).toHaveBeenCalledWith(['/login']);
+  });
+
+  it('no genera ciclo de renovación ante un 401 del propio refresh', () => {
+    let capturedStatus: number | undefined;
+    http.post('/api/v1/auth/refresh', {}).subscribe({
+      error: (error: { status?: number }) => {
+        capturedStatus = error.status;
+      }
+    });
+
+    const request = httpMock.expectOne('/api/v1/auth/refresh');
+    request.flush(unauthorized(), { status: 401, statusText: 'Unauthorized' });
+
+    expect(capturedStatus).toBe(401);
+    expect(httpMock.match('/api/v1/auth/refresh')).toHaveLength(0);
+    expect(store.isAuthenticated()).toBe(false);
+  });
+
+  it('mantiene el comportamiento de errorInterceptor para errores que no son 401', () => {
+    let capturedError: { status?: number; code?: string } | undefined;
+    http.get('/api/v1/resource').subscribe({
+      error: (error: { status?: number; code?: string }) => {
+        capturedError = error;
+      }
+    });
+
+    const request = httpMock.expectOne('/api/v1/resource');
+    request.flush('falló', { status: 500, statusText: 'Internal Server Error' });
+
+    expect(capturedError?.status).toBe(500);
+    expect(capturedError?.code).toBe('internal_error');
+    expect(store.accessToken()).toBe('expired-token');
+    expect(httpMock.match('/api/v1/auth/refresh')).toHaveLength(0);
+  });
+
+  it('no renueva dos veces cuando el reintento también responde 401', () => {
+    let capturedStatus: number | undefined;
+    http.get('/api/v1/resource').subscribe({
+      error: (error: { status?: number }) => {
+        capturedStatus = error.status;
+      }
+    });
+
+    httpMock.expectOne('/api/v1/resource').flush(unauthorized(), { status: 401, statusText: 'Unauthorized' });
+    httpMock.expectOne('/api/v1/auth/refresh').flush(sessionPayload('new-access-token'));
+    httpMock.expectOne('/api/v1/resource').flush(unauthorized(), { status: 401, statusText: 'Unauthorized' });
+
+    expect(capturedStatus).toBe(401);
+    expect(httpMock.match('/api/v1/auth/refresh')).toHaveLength(0);
+    expect(store.isAuthenticated()).toBe(false);
+    expect(broadcastMock.notifySessionRevoked).toHaveBeenCalledTimes(1);
+  });
+
+  it('resuelve peticiones concurrentes con un solo refresh exitoso', () => {
+    const results: Array<{ ok?: unknown; error?: unknown }> = [{}, {}];
+    http.get('/api/v1/resource-1').subscribe({
+      next: (value) => { results[0] = { ok: value }; },
+      error: (error) => { results[0] = { error }; }
+    });
+    http.get('/api/v1/resource-2').subscribe({
+      next: (value) => { results[1] = { ok: value }; },
+      error: (error) => { results[1] = { error }; }
+    });
+
+    httpMock.expectOne('/api/v1/resource-1').flush(unauthorized(), { status: 401, statusText: 'Unauthorized' });
+    httpMock.expectOne('/api/v1/resource-2').flush(unauthorized(), { status: 401, statusText: 'Unauthorized' });
+
+    const refreshes = httpMock.match('/api/v1/auth/refresh');
+    expect(refreshes).toHaveLength(1);
+    refreshes[0].flush(sessionPayload('shared-access-token'));
+
+    const retry1 = httpMock.expectOne('/api/v1/resource-1');
+    const retry2 = httpMock.expectOne('/api/v1/resource-2');
+    expect(retry1.request.headers.get('Authorization')).toBe('Bearer shared-access-token');
+    expect(retry2.request.headers.get('Authorization')).toBe('Bearer shared-access-token');
+    retry1.flush({ resource: 1 });
+    retry2.flush({ resource: 2 });
+
+    expect(results[0]).toEqual({ ok: { resource: 1 } });
+    expect(results[1]).toEqual({ ok: { resource: 2 } });
+  });
+
+  it('termina todas las peticiones concurrentes cuando el refresh responde 401', () => {
+    const errors: unknown[] = [];
+    http.get('/api/v1/resource-1').subscribe({ error: (error) => errors.push(error) });
+    http.get('/api/v1/resource-2').subscribe({ error: (error) => errors.push(error) });
+
+    httpMock.expectOne('/api/v1/resource-1').flush(unauthorized(), { status: 401, statusText: 'Unauthorized' });
+    httpMock.expectOne('/api/v1/resource-2').flush(unauthorized(), { status: 401, statusText: 'Unauthorized' });
+
+    const refreshes = httpMock.match('/api/v1/auth/refresh');
+    expect(refreshes).toHaveLength(1);
+    refreshes[0].flush(unauthorized(), { status: 401, statusText: 'Unauthorized' });
+
+    expect(errors).toHaveLength(2);
+    expect(httpMock.match('/api/v1/resource-1')).toHaveLength(0);
+    expect(httpMock.match('/api/v1/resource-2')).toHaveLength(0);
+    expect(store.isAuthenticated()).toBe(false);
+    expect(broadcastMock.notifySessionRevoked).toHaveBeenCalledTimes(1);
+  });
+
+  it('no cierra la sesión ante un fallo transitorio del refresh', () => {
+    const errors: unknown[] = [];
+    http.get('/api/v1/resource-1').subscribe({ error: (error) => errors.push(error) });
+    http.get('/api/v1/resource-2').subscribe({ error: (error) => errors.push(error) });
+
+    httpMock.expectOne('/api/v1/resource-1').flush(unauthorized(), { status: 401, statusText: 'Unauthorized' });
+    httpMock.expectOne('/api/v1/resource-2').flush(unauthorized(), { status: 401, statusText: 'Unauthorized' });
+
+    const refreshes = httpMock.match('/api/v1/auth/refresh');
+    expect(refreshes).toHaveLength(1);
+    refreshes[0].flush(
+      { error: { code: 'service_degraded', message: 'Servicio degradado' } },
+      { status: 503, statusText: 'Service Unavailable' }
+    );
+
+    expect(errors).toHaveLength(2);
+    expect((errors[0] as { status?: number }).status).toBe(503);
+    expect(store.accessToken()).toBe('expired-token');
+    expect(broadcastMock.notifySessionRevoked).not.toHaveBeenCalled();
+    expect(httpMock.match('/api/v1/resource-1')).toHaveLength(0);
+    expect(httpMock.match('/api/v1/resource-2')).toHaveLength(0);
   });
 });

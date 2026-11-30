@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -26,14 +27,16 @@ type RefreshInput struct {
 type RefreshOutput struct {
 	AccessToken     string
 	RawRefreshToken string
+	User            *domain.User
+	Warehouses      []uuid.UUID
 }
 
 type RefreshUseCase struct {
-	pool        *pgxpool.Pool
-	tokenRepo   repositories.RefreshTokenRepository
-	userRepo    repositories.UserRepository
-	auditRepo   auditRepos.AuditRepository
-	jwtSecret   string
+	pool      *pgxpool.Pool
+	tokenRepo repositories.RefreshTokenRepository
+	userRepo  repositories.UserRepository
+	auditRepo auditRepos.AuditRepository
+	jwtSecret string
 }
 
 func NewRefreshUseCase(
@@ -87,6 +90,11 @@ func (uc *RefreshUseCase) Execute(ctx context.Context, input RefreshInput) (*Ref
 	if token.IsUsed {
 		// Validar si estamos dentro de la ventana de gracia para reintentos por red inestable
 		if token.UsedAt != nil && now.Sub(*token.UsedAt) <= input.GracePeriod {
+			warehouses, err := uc.userRepo.GetUserWarehousesWithTx(ctx, tx, user.ID)
+			if err != nil {
+				return nil, fmt.Errorf("error obteniendo sedes del usuario: %w", err)
+			}
+
 			// Reintento legitimo dentro de la ventana: devolver token hijo activo
 			latestChild, err := uc.tokenRepo.GetLatestActiveChildInFamily(ctx, tx, token.FamilyID)
 			if err != nil || latestChild == nil {
@@ -112,6 +120,8 @@ func (uc *RefreshUseCase) Execute(ctx context.Context, input RefreshInput) (*Ref
 			return &RefreshOutput{
 				AccessToken:     newAccessToken,
 				RawRefreshToken: input.RawRefreshToken,
+				User:            user,
+				Warehouses:      warehouses,
 			}, nil
 		}
 
@@ -159,6 +169,11 @@ func (uc *RefreshUseCase) Execute(ctx context.Context, input RefreshInput) (*Ref
 		return nil, fmt.Errorf("error persistiendo nuevo refresh token: %w", err)
 	}
 
+	warehouses, err := uc.userRepo.GetUserWarehousesWithTx(ctx, tx, user.ID)
+	if err != nil {
+		return nil, fmt.Errorf("error obteniendo sedes del usuario: %w", err)
+	}
+
 	newAccessToken, err := auth.GenerateAccessToken(
 		user.ID,
 		user.Email,
@@ -178,5 +193,7 @@ func (uc *RefreshUseCase) Execute(ctx context.Context, input RefreshInput) (*Ref
 	return &RefreshOutput{
 		AccessToken:     newAccessToken,
 		RawRefreshToken: newRawToken,
+		User:            user,
+		Warehouses:      warehouses,
 	}, nil
 }

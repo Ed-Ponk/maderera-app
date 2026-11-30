@@ -62,6 +62,14 @@ describe('HeaderComponent', () => {
         address: 'Paita',
         is_main: true,
         is_active: true
+      },
+      {
+        id: 'wh-2',
+        code: 'CHICLAYO',
+        name: 'Sede Chiclayo',
+        address: 'Chiclayo',
+        is_main: false,
+        is_active: true
       }
     ]);
 
@@ -79,6 +87,20 @@ describe('HeaderComponent', () => {
     const compiled = fixture.nativeElement as HTMLElement;
     const badge = compiled.querySelector('.unread-badge');
     expect(badge?.textContent?.trim()).toBe('4');
+  });
+
+  it('selector de sede muestra las sedes disponibles del usuario y actualiza activeWarehouse al cambiar', () => {
+    const compiled = fixture.nativeElement as HTMLElement;
+    const select = compiled.querySelector('#wh-select') as HTMLSelectElement;
+    expect(select).toBeTruthy();
+    expect(select.options.length).toBe(2);
+    expect(authStore.activeWarehouse()?.id).toBe('wh-1');
+
+    select.value = 'wh-2';
+    select.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+
+    expect(authStore.activeWarehouse()?.id).toBe('wh-2');
   });
 
   it('permite cerrar sesión', () => {

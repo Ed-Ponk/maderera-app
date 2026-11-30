@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"maderera/backend/internal/identity/domain"
 	"maderera/backend/internal/identity/usecases"
 	apperrors "maderera/backend/platform/errors"
 	"maderera/backend/platform/httpx"
@@ -58,11 +59,38 @@ type LoginResponse struct {
 }
 
 type UserPayload struct {
-	ID                 uuid.UUID `json:"id"`
-	Email              string    `json:"email"`
-	FullName           string    `json:"full_name"`
-	Role               string    `json:"role"`
-	MustChangePassword bool      `json:"must_change_password"`
+	ID                 uuid.UUID   `json:"id"`
+	Email              string      `json:"email"`
+	FullName           string      `json:"full_name"`
+	Role               string      `json:"role"`
+	MustChangePassword bool        `json:"must_change_password"`
+	Warehouses         []uuid.UUID `json:"warehouses"`
+}
+
+func userToPayload(user *domain.User, warehouses []uuid.UUID, mustChange bool) UserPayload {
+	if warehouses == nil {
+		warehouses = []uuid.UUID{}
+	}
+	return UserPayload{
+		ID:                 user.ID,
+		Email:              user.Email,
+		FullName:           user.FullName,
+		Role:               user.RoleID,
+		MustChangePassword: mustChange,
+		Warehouses:         warehouses,
+	}
+}
+
+func (h *AuthHandler) setRefreshCookie(w http.ResponseWriter, rawToken string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     "refresh_token",
+		Value:    rawToken,
+		Path:     "/api/v1/auth",
+		HttpOnly: true,
+		Secure:   h.cookieSecure,
+		SameSite: http.SameSiteStrictMode,
+		MaxAge:   7 * 24 * 3600,
+	})
 }
 
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
@@ -86,25 +114,11 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.SetCookie(w, &http.Cookie{
-		Name:     "refresh_token",
-		Value:    out.RawRefreshToken,
-		Path:     "/api/v1/auth",
-		HttpOnly: true,
-		Secure:   h.cookieSecure,
-		SameSite: http.SameSiteStrictMode,
-		MaxAge:   7 * 24 * 3600,
-	})
+	h.setRefreshCookie(w, out.RawRefreshToken)
 
 	response.JSON(w, http.StatusOK, LoginResponse{
 		AccessToken: out.AccessToken,
-		User: UserPayload{
-			ID:                 out.User.ID,
-			Email:              out.User.Email,
-			FullName:           out.User.FullName,
-			Role:               out.User.RoleID,
-			MustChangePassword: out.MustChangePassword,
-		},
+		User:        userToPayload(out.User, out.Warehouses, out.MustChangePassword),
 	})
 }
 
@@ -113,7 +127,8 @@ type RefreshRequest struct {
 }
 
 type RefreshResponse struct {
-	AccessToken string `json:"access_token"`
+	AccessToken string      `json:"access_token"`
+	User        UserPayload `json:"user"`
 }
 
 func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
@@ -150,19 +165,17 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if out.User == nil {
+		response.Error(w, r, apperrors.New(apperrors.CodeInternalError))
+		return
+	}
+
 	// Establecer nueva cookie rotada
-	http.SetCookie(w, &http.Cookie{
-		Name:     "refresh_token",
-		Value:    out.RawRefreshToken,
-		Path:     "/api/v1/auth",
-		HttpOnly: true,
-		Secure:   h.cookieSecure,
-		SameSite: http.SameSiteStrictMode,
-		MaxAge:   7 * 24 * 3600,
-	})
+	h.setRefreshCookie(w, out.RawRefreshToken)
 
 	response.JSON(w, http.StatusOK, RefreshResponse{
 		AccessToken: out.AccessToken,
+		User:        userToPayload(out.User, out.Warehouses, out.User.MustChangePassword),
 	})
 }
 
@@ -226,7 +239,7 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	clientIP := httpx.ExtractClientIP(r, h.trustedProxies)
 	userAgent := r.UserAgent()
 
-	err := h.changePasswordUseCase.Execute(r.Context(), usecases.ChangePasswordInput{
+	out, err := h.changePasswordUseCase.Execute(r.Context(), usecases.ChangePasswordInput{
 		UserID:          actor.UserID,
 		CurrentPassword: req.CurrentPassword,
 		NewPassword:     req.NewPassword,
@@ -238,9 +251,11 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response.JSON(w, http.StatusOK, map[string]string{
-		"status":  "ok",
-		"message": "Contraseña actualizada exitosamente.",
+	h.setRefreshCookie(w, out.RawRefreshToken)
+
+	response.JSON(w, http.StatusOK, LoginResponse{
+		AccessToken: out.AccessToken,
+		User:        userToPayload(out.User, out.Warehouses, out.MustChangePassword),
 	})
 }
 

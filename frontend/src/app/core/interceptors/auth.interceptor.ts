@@ -1,22 +1,29 @@
-import { HttpInterceptorFn, HttpRequest, HttpHandlerFn, HttpEvent, HttpErrorResponse } from '@angular/common/http';
+import { HttpContextToken, HttpEvent, HttpHandlerFn, HttpInterceptorFn, HttpRequest } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { Router } from '@angular/router';
-import { Observable, BehaviorSubject, throwError } from 'rxjs';
-import { catchError, filter, switchMap, take } from 'rxjs/operators';
+import { Observable, catchError, finalize, map, of, shareReplay, switchMap, throwError } from 'rxjs';
 import { AuthStore } from '../state/auth.store';
 import { AuthService } from '../services/auth.service';
-import { AuthBroadcastService } from '../services/auth.broadcast';
 
-let isRefreshing = false;
-const refreshTokenSubject = new BehaviorSubject<string | null>(null);
+export const SKIP_AUTH_REFRESH = new HttpContextToken<boolean>(() => false);
+
+type RefreshResult = { ok: true; token: string } | { ok: false; error: unknown };
+
+let refreshInFlight$: Observable<RefreshResult> | null = null;
+
+function hasStatus(error: unknown, status: number): boolean {
+  return typeof error === 'object' && error !== null && 'status' in error && (error as { status?: number }).status === status;
+}
+
+function isAuthEndpoint(url: string): boolean {
+  return url.includes('/api/v1/auth/refresh') || url.includes('/api/v1/auth/login');
+}
 
 export const authInterceptor: HttpInterceptorFn = (req: HttpRequest<unknown>, next: HttpHandlerFn): Observable<HttpEvent<unknown>> => {
   const store = inject(AuthStore);
   const authService = inject(AuthService);
-  const broadcast = inject(AuthBroadcastService);
   const router = inject(Router);
 
-  // 1. Adjuntar Bearer Token y X-Warehouse-Id a peticiones dirigidas a la API
   let modifiedReq = req;
   const token = store.accessToken();
   const activeWarehouse = store.activeWarehouse();
@@ -30,80 +37,65 @@ export const authInterceptor: HttpInterceptorFn = (req: HttpRequest<unknown>, ne
   }
 
   if (Object.keys(headers).length > 0) {
-    modifiedReq = req.clone({
-      setHeaders: headers
-    });
+    modifiedReq = req.clone({ setHeaders: headers });
   }
+
+  let effectiveReq = modifiedReq;
 
   return next(modifiedReq).pipe(
     catchError((error: unknown) => {
-      if (error instanceof HttpErrorResponse && error.status === 401) {
-        // Regla de no-reintento infinito: si el error proviene de /refresh o /login, abortar de inmediato
-        if (req.url.includes('/api/v1/auth/refresh') || req.url.includes('/api/v1/auth/login')) {
-          store.clearSession();
-          router.navigate(['/login']);
-          return throwError(() => error);
-        }
-
-        // Si ya hay un reintento marcado en el request, no entrar en bucle
-        if (req.headers.has('X-Refresh-Retry')) {
-          store.clearSession();
-          router.navigate(['/login']);
-          return throwError(() => error);
-        }
-
-        // Single-Flight: Si no hay un refresh en curso, iniciarlo
-        if (!isRefreshing) {
-          isRefreshing = true;
-          refreshTokenSubject.next(null);
-
-          return authService.refreshToken().pipe(
-            switchMap((refreshRes) => {
-              isRefreshing = false;
-              refreshTokenSubject.next(refreshRes.access_token);
-
-              // Reintentar la petición original con el nuevo token y marca de un solo reintento
-              const retriedReq = req.clone({
-                setHeaders: {
-                  Authorization: `Bearer ${refreshRes.access_token}`,
-                  'X-Refresh-Retry': '1'
-                }
-              });
-              return next(retriedReq);
-            }),
-            catchError((refreshErr) => {
-              isRefreshing = false;
-              refreshTokenSubject.next(null);
-              store.clearSession();
-              broadcast.notifySessionRevoked();
-              router.navigate(['/login']);
-              return throwError(() => refreshErr);
-            })
-          );
-        } else {
-          // Peticiones concurrentes en vuelo: esperan a que el refresh en curso emita el nuevo token
-          return refreshTokenSubject.pipe(
-            filter((newToken): newToken is string => newToken !== null),
-            take(1),
-            switchMap((newToken) => {
-              const retriedReq = req.clone({
-                setHeaders: {
-                  Authorization: `Bearer ${newToken}`,
-                  'X-Refresh-Retry': '1'
-                }
-              });
-              return next(retriedReq);
-            }),
-            catchError((waitErr) => {
-              store.clearSession();
-              router.navigate(['/login']);
-              return throwError(() => waitErr);
-            })
-          );
-        }
+      if (!hasStatus(error, 401)) {
+        return throwError(() => error);
       }
 
-      return throwError(() => error);
+      if (effectiveReq.context.get(SKIP_AUTH_REFRESH)) {
+        authService.revokeSession();
+        return throwError(() => error);
+      }
+
+      if (isAuthEndpoint(req.url)) {
+        store.clearSession();
+        router.navigate(['/login']);
+        return throwError(() => error);
+      }
+
+      if (!refreshInFlight$) {
+        refreshInFlight$ = authService.refreshToken().pipe(
+          map((res): RefreshResult => ({ ok: true, token: res.access_token })),
+          catchError((refreshError: unknown): Observable<RefreshResult> => {
+            if (hasStatus(refreshError, 401)) {
+              authService.revokeSession();
+            }
+            return of({ ok: false, error: refreshError });
+          }),
+          finalize(() => {
+            refreshInFlight$ = null;
+          }),
+          shareReplay({ bufferSize: 1, refCount: false })
+        );
+      }
+
+      return refreshInFlight$.pipe(
+        switchMap((result) => {
+          if (!result.ok) {
+            return throwError(() => result.error);
+          }
+
+          const retriedReq = effectiveReq.clone({
+            setHeaders: { Authorization: `Bearer ${result.token}` },
+            context: effectiveReq.context.set(SKIP_AUTH_REFRESH, true)
+          });
+          effectiveReq = retriedReq;
+          return next(retriedReq).pipe(
+            catchError((retryError: unknown) => {
+              if (hasStatus(retryError, 401)) {
+                authService.revokeSession();
+              }
+              return throwError(() => retryError);
+            })
+          );
+        })
+      );
     })
   );
 };

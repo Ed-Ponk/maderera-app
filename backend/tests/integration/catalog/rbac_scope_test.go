@@ -190,14 +190,36 @@ func TestCatalog_RBAC_RoleVisibilityAndWarehouseScoping(t *testing.T) {
 		t.Errorf("Ventas de Chiclayo no debe ver precios de otras sedes (obtenido: %s)", salesVariants[0].Prices[0].WarehouseCode)
 	}
 
-	// 7. Verificación 3: Ventas intenta escribir o actualizar precios -> 403 Forbidden
-	reqSalesWrite := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/catalog/variants/%s/prices", variantID), bytes.NewReader(pBody2))
-	reqSalesWrite.Header.Set("Authorization", "Bearer "+salesToken)
-	reqSalesWrite.Header.Set("Content-Type", "application/json")
-	recSalesWrite := httptest.NewRecorder()
-	env.Router.ServeHTTP(recSalesWrite, reqSalesWrite)
-	if recSalesWrite.Code != http.StatusForbidden {
-		t.Errorf("Ventas NO puede actualizar precios. Esperado 403 Forbidden, obtenido %d", recSalesWrite.Code)
+	// 7. Verificación 3: Ventas y Encargado de almacén intentan escribir en catálogo -> 403 Forbidden
+	writeChecks := []struct {
+		method string
+		path   string
+		body   []byte
+	}{
+		{http.MethodPost, "/api/v1/catalog/products", []byte(`{"product_type_id":"tablon","code":"P-FORB","name":"Prohibido"}`)},
+		{http.MethodPost, "/api/v1/catalog/variants", vBody},
+		{http.MethodPut, fmt.Sprintf("/api/v1/catalog/variants/%s", variantID), []byte(`{"attributes":{"especie":"tornillo"}}`)},
+		{http.MethodPost, fmt.Sprintf("/api/v1/catalog/variants/%s/prices", variantID), pBody2},
+		{http.MethodPut, "/api/v1/catalog/types/tablon/attributes/calidad", []byte(`{"name":"Calidad","options":["comercial"],"is_required":true,"display_order":1}`)},
+	}
+	for _, tc := range writeChecks {
+		for _, actor := range []struct {
+			name  string
+			token string
+		}{
+			{"ventas", salesToken},
+			{"encargado_almacen", keeperToken},
+		} {
+			reqForb := httptest.NewRequest(tc.method, tc.path, bytes.NewReader(tc.body))
+			reqForb.Header.Set("Authorization", "Bearer "+actor.token)
+			reqForb.Header.Set("Content-Type", "application/json")
+			recForb := httptest.NewRecorder()
+			env.Router.ServeHTTP(recForb, reqForb)
+			if recForb.Code != http.StatusForbidden {
+				t.Errorf("%s NO puede escribir en %s %s. Esperado 403 Forbidden, obtenido %d (%s)",
+					actor.name, tc.method, tc.path, recForb.Code, recForb.Body.String())
+			}
+		}
 	}
 
 	// 8. Verificación 4: Encargado de almacén en patio -> Arreglo prices estrictamente vacío

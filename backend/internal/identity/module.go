@@ -9,14 +9,15 @@ import (
 	"maderera/backend/internal/identity/repositories"
 	"maderera/backend/internal/identity/usecases"
 	"maderera/backend/platform/config"
+	"maderera/backend/platform/db"
 	"maderera/backend/platform/httpx/middleware"
 	"maderera/backend/platform/httpx/ratelimit"
 )
 
 type Module struct {
-	AuthHandler      *handlers.AuthHandler
-	WarehouseHandler *handlers.WarehouseHandler
-	UserHandler      *handlers.UserHandler
+	AuthHandler       *handlers.AuthHandler
+	WarehouseHandler  *handlers.WarehouseHandler
+	UserHandler       *handlers.UserHandler
 	BootstrapOwnerUC  *usecases.BootstrapOwnerUseCase
 	RecoverOwnerUC    *usecases.RecoverOwnerUseCase
 	UpdateUserScopeUC *usecases.UpdateUserScopeUseCase
@@ -30,12 +31,12 @@ type Module struct {
 	ListWarehousesUC  *usecases.ListWarehousesUseCase
 	CreateWarehouseUC *usecases.CreateWarehouseUseCase
 	UpdateWarehouseUC *usecases.UpdateWarehouseUseCase
-	UserRepo         repositories.UserRepository
-	WarehouseRepo    repositories.WarehouseRepository
-	RefreshTokenRepo repositories.RefreshTokenRepository
-	AuditRepo        auditRepos.AuditRepository
-	RateLimiter      *ratelimit.MemoryRateLimiter
-	Config           *config.Config
+	UserRepo          repositories.UserRepository
+	WarehouseRepo     repositories.WarehouseRepository
+	RefreshTokenRepo  repositories.RefreshTokenRepository
+	AuditRepo         auditRepos.AuditRepository
+	RateLimiter       *ratelimit.MemoryRateLimiter
+	Config            *config.Config
 }
 
 func New(pool *pgxpool.Pool, cfg *config.Config) *Module {
@@ -45,10 +46,11 @@ func New(pool *pgxpool.Pool, cfg *config.Config) *Module {
 	auditRepo := auditRepos.NewAuditRepository(pool)
 	limiter := ratelimit.NewMemoryRateLimiter(5000, 0)
 
-	loginUC := usecases.NewLoginUseCase(userRepo, tokenRepo, auditRepo, limiter, cfg.JWTSecret)
+	uow := db.NewUnitOfWork(pool)
+	loginUC := usecases.NewLoginUseCase(uow, userRepo, tokenRepo, auditRepo, limiter, cfg.JWTSecret)
 	refreshUC := usecases.NewRefreshUseCase(pool, tokenRepo, userRepo, auditRepo, cfg.JWTSecret)
 	logoutUC := usecases.NewLogoutUseCase(tokenRepo, auditRepo)
-	changePasswordUC := usecases.NewChangePasswordUseCase(userRepo, tokenRepo, auditRepo)
+	changePasswordUC := usecases.NewChangePasswordUseCase(uow, userRepo, tokenRepo, auditRepo, cfg.JWTSecret)
 	revokeSessionsUC := usecases.NewRevokeSessionsUseCase(userRepo, tokenRepo, auditRepo)
 	bootstrapOwnerUC := usecases.NewBootstrapOwnerUseCase(userRepo, warehouseRepo, auditRepo)
 	recoverOwnerUC := usecases.NewRecoverOwnerUseCase(userRepo, tokenRepo, auditRepo)
@@ -93,9 +95,9 @@ func New(pool *pgxpool.Pool, cfg *config.Config) *Module {
 	)
 
 	return &Module{
-		AuthHandler:      authHandler,
-		WarehouseHandler: warehouseHandler,
-		UserHandler:      userHandler,
+		AuthHandler:       authHandler,
+		WarehouseHandler:  warehouseHandler,
+		UserHandler:       userHandler,
 		BootstrapOwnerUC:  bootstrapOwnerUC,
 		RecoverOwnerUC:    recoverOwnerUC,
 		UpdateUserScopeUC: updateUserScopeUC,
@@ -109,12 +111,12 @@ func New(pool *pgxpool.Pool, cfg *config.Config) *Module {
 		ListWarehousesUC:  listWarehousesUC,
 		CreateWarehouseUC: createWarehouseUC,
 		UpdateWarehouseUC: updateWarehouseUC,
-		UserRepo:         userRepo,
-		WarehouseRepo:    warehouseRepo,
-		RefreshTokenRepo: tokenRepo,
-		AuditRepo:        auditRepo,
-		RateLimiter:      limiter,
-		Config:           cfg,
+		UserRepo:          userRepo,
+		WarehouseRepo:     warehouseRepo,
+		RefreshTokenRepo:  tokenRepo,
+		AuditRepo:         auditRepo,
+		RateLimiter:       limiter,
+		Config:            cfg,
 	}
 }
 

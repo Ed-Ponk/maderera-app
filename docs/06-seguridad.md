@@ -139,6 +139,24 @@ flowchart TD
 - **Mitigación XSS:** Al residir el access token únicamente en la memoria de la SPA, ningún script inyectado mediante XSS puede volcar credenciales persistentes desde `localStorage`. Las cookies de refresco tienen la bandera `HttpOnly`, impidiendo su lectura por `document.cookie`.
 - **Mitigación CSRF:** Las cookies de refresh poseen la directiva `SameSite=Strict`, lo que impide que el navegador las adjunte en peticiones originadas desde sitios externos. Las peticiones de negocio exigen el header `Authorization: Bearer <access_token>`, el cual no puede ser enviado automáticamente por un formulario HTML cruzado.
 
+### 2.5 Atomicidad de sesión, refresh concurrente y contrato de despliegue
+
+Las operaciones que crean o destruyen sesiones se ejecutan bajo un **Unit of Work** compartido y con bloqueos explícitos sobre la fila del usuario:
+
+- **Login:** `SELECT ... FOR UPDATE` por email dentro de la transacción, verificación Argon2id sobre la fila bloqueada, creación del refresh token, consulta de sedes y auditoría `auth.login_success` en la misma transacción. Los fallos de credenciales se auditan fuera de la transacción y actualizan el limitador de intentos solo después de confirmar el rollback. Esto elimina la ventana en la que un cambio de contraseña concurrente podía dejar una sesión creada con la clave anterior.
+- **Cambio de contraseña:** la vigencia de `current_password` se comprueba después de adquirir `SELECT ... FOR UPDATE` sobre `users.id`; por tanto, dos cambios concurrentes con la misma clave inicial no pueden duplicar efectos ni auditorías.
+- **Refresh con detección de reutilización:** la detección se basa únicamente en el hash del token y su estado dentro de la transacción. La consulta de sedes (`GetUserWarehousesWithTx`) ocurre en las ramas de gracia y rotación válida, nunca antes de decidir si hubo reutilización. Un fallo auxiliar al leer sedes no enmascara ni retrasa la alerta `auth.token_reused_alert`.
+
+El frontend encadena los interceptores en este orden estricto:
+
+```ts
+export const httpInterceptors: HttpInterceptorFn[] = [errorInterceptor, authInterceptor];
+```
+
+`authInterceptor` observa el `HttpErrorResponse` original antes de que `errorInterceptor` lo transforme en `ApiError`. Ante un `401` de una petición protegida, comparte un único `refreshInFlight$` entre todos los waiters, reintenta con el nuevo access token y marca el reintento con `SKIP_AUTH_REFRESH` para impedir un segundo ciclo. Un `401` del propio refresh o del reintento revoca la sesión local y notifica a otras pestañas; errores de red o `5xx` se propagan sin cerrar la sesión.
+
+**Compatibilidad de despliegue:** el contrato actual de `200 OK` en login, refresh y cambio de contraseña es `{ access_token, user: { id, email, full_name, role, must_change_password, warehouses } }`. Las versiones anteriores del frontend esperaban campos planos (`user_id`, `warehouse_ids`) y no aceptan este payload; a la inversa, el frontend actual no acepta el payload plano anterior. No se implementó una capa de compatibilidad porque enmascararía errores de contrato y añadiría estado innecesario. La mitigación operativa es desplegar backend y frontend **juntos**, en la misma ventana, y verificar login + refresh inmediatamente después; ante un despliegue parcial, revertir ambos componentes al par de versiones conocido.
+
 ---
 
 ## 3. Gestión y Políticas de Contraseñas
@@ -210,7 +228,19 @@ sequenceDiagram
     E->>API: Login con contraseña temporal
     API-->>E: 200 OK con bandera must_change_password = true
     E->>API: POST /api/v1/auth/change-password (ingresa nueva clave personal)
+    API->>DB: TX única: actualiza hash, must_change_password=false, token_version+1, revoca sesiones, crea familia nueva y audita
+    API-->>E: 200 OK { access_token, user (must_change_password=false) } + Set-Cookie nuevo refresh_token
 ```
+
+#### Contrato Atómico de Cambio de Contraseña (`POST /api/v1/auth/change-password`)
+Para eliminar sesiones obsoletas sin interrumpir al usuario en su primer ingreso ni permitir reutilización de credenciales anteriores, el endpoint ejecuta una **única transacción PostgreSQL**:
+1. Valida la política mínima (`>=12` caracteres, mayúscula, minúscula, número y símbolo) y, dentro de la misma transacción y después de bloquear la fila del usuario con `SELECT ... FOR UPDATE`, verifica la clave actual con Argon2id.
+2. Actualiza `password_hash` y establece `must_change_password = false`.
+3. Incrementa `token_version` en `users` (invalidando de inmediato todos los access tokens previos de todas las sesiones abiertas).
+4. Marca `is_revoked = true` en **todos** los `refresh_tokens` previos del usuario (cerrando sesiones secundarias sin detonar falsos positivos de reutilización).
+5. Crea un nuevo `refresh_token` bajo un **`family_id` nuevo** e independiente.
+6. Inserta el evento `auth.password_changed` en `audit_log` dentro de la misma transacción (si cualquier paso falla, se ejecuta rollback completo).
+7. Responde con el mismo contrato de `POST /api/v1/auth/login`: `{ access_token, user }` (con el `token_version` nuevo y `must_change_password: false`) y cabecera `Set-Cookie: refresh_token` (`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/api/v1/auth`, `Max-Age=604800`).
 
 ### 3.4 Arranque y Recuperación del Dueño
 

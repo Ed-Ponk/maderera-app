@@ -12,6 +12,7 @@ import (
 	"maderera/backend/internal/identity/domain"
 	"maderera/backend/internal/identity/repositories"
 	"maderera/backend/platform/auth"
+	"maderera/backend/platform/db"
 	apperrors "maderera/backend/platform/errors"
 	"maderera/backend/platform/httpx/ratelimit"
 )
@@ -27,10 +28,12 @@ type LoginOutput struct {
 	AccessToken        string
 	RawRefreshToken    string
 	User               *domain.User
+	Warehouses         []uuid.UUID
 	MustChangePassword bool
 }
 
 type LoginUseCase struct {
+	uow         db.UnitOfWork
 	userRepo    repositories.UserRepository
 	tokenRepo   repositories.RefreshTokenRepository
 	auditRepo   auditRepos.AuditRepository
@@ -39,6 +42,7 @@ type LoginUseCase struct {
 }
 
 func NewLoginUseCase(
+	uow db.UnitOfWork,
 	userRepo repositories.UserRepository,
 	tokenRepo repositories.RefreshTokenRepository,
 	auditRepo auditRepos.AuditRepository,
@@ -46,6 +50,7 @@ func NewLoginUseCase(
 	jwtSecret string,
 ) *LoginUseCase {
 	return &LoginUseCase{
+		uow:         uow,
 		userRepo:    userRepo,
 		tokenRepo:   tokenRepo,
 		auditRepo:   auditRepo,
@@ -61,98 +66,114 @@ func (uc *LoginUseCase) Execute(ctx context.Context, input LoginInput) (*LoginOu
 		return nil, apperrors.New(apperrors.CodeTooManyRequests)
 	}
 
-	user, err := uc.userRepo.GetByEmail(ctx, input.Email)
-	if err != nil {
-		return nil, apperrors.New(apperrors.CodeInternalError)
-	}
+	var result *LoginOutput
+	var failureReason string
+	var failedUserID *uuid.UUID
+	failedRole := "anonymous"
+	failedEntityID := ""
 
-	var passwordHash *string
-	if user != nil {
-		passwordHash = &user.PasswordHash
-	}
+	err := uc.uow.WithinTx(ctx, func(ctx context.Context, tx db.Tx) error {
+		user, err := uc.userRepo.GetByEmailForUpdateWithTx(ctx, tx, input.Email)
+		if err != nil {
+			return apperrors.New(apperrors.CodeInternalError)
+		}
 
-	// Verificacion de tiempo constante (dummy verify si el usuario no existe)
-	matched, _ := auth.VerifyPasswordOrDummy(passwordHash, input.Password)
+		var passwordHash *string
+		if user != nil {
+			passwordHash = &user.PasswordHash
+		}
 
-	if user == nil || !matched {
-		uc.rateLimiter.RecordFailure(rateLimitKey)
-		_ = uc.auditRepo.Insert(ctx, &auditDomain.AuditEntry{
-			Action:     "auth.login_failed",
-			ActorRole:  "anonymous",
-			IPAddress:  input.ClientIP,
-			UserAgent:  input.UserAgent,
-			EntityType: "user",
-			EntityID:   input.Email,
-			NewData:    map[string]interface{}{"reason": "invalid_credentials"},
-		})
-		return nil, apperrors.New(apperrors.CodeUnauthenticated)
-	}
+		matched, _ := auth.VerifyPasswordOrDummy(passwordHash, input.Password)
+		if user == nil || !matched {
+			failureReason = "invalid_credentials"
+			failedEntityID = input.Email
+			if user != nil {
+				failedUserID = &user.ID
+				failedRole = user.RoleID
+			}
+			return apperrors.New(apperrors.CodeUnauthenticated)
+		}
 
-	if !user.IsActive {
-		uc.rateLimiter.RecordFailure(rateLimitKey)
-		_ = uc.auditRepo.Insert(ctx, &auditDomain.AuditEntry{
-			Action:     "auth.login_failed",
+		if !user.IsActive {
+			failureReason = "user_inactive"
+			failedUserID = &user.ID
+			failedRole = user.RoleID
+			failedEntityID = user.ID.String()
+			return apperrors.New(apperrors.CodeUnauthenticated)
+		}
+
+		accessToken, err := auth.GenerateAccessToken(
+			user.ID,
+			user.Email,
+			user.RoleID,
+			user.TokenVersion,
+			uc.jwtSecret,
+			15*time.Minute,
+		)
+		if err != nil {
+			return fmt.Errorf("error generando access token: %w", err)
+		}
+
+		rawRefreshToken, tokenHash, err := GenerateSecureToken(32)
+		if err != nil {
+			return fmt.Errorf("error generando refresh token: %w", err)
+		}
+
+		refreshToken := &domain.RefreshToken{
+			FamilyID:  uuid.New(),
+			UserID:    user.ID,
+			TokenHash: tokenHash,
+			IsUsed:    false,
+			IsRevoked: false,
+			ExpiresAt: time.Now().UTC().Add(7 * 24 * time.Hour),
+		}
+		if err := uc.tokenRepo.CreateWithTx(ctx, tx, refreshToken); err != nil {
+			return fmt.Errorf("error persistiendo refresh token: %w", err)
+		}
+
+		warehouses, err := uc.userRepo.GetUserWarehousesWithTx(ctx, tx, user.ID)
+		if err != nil {
+			return fmt.Errorf("error obteniendo sedes del usuario: %w", err)
+		}
+
+		if err := uc.auditRepo.InsertTx(ctx, tx, &auditDomain.AuditEntry{
+			Action:     "auth.login_success",
 			ActorID:    &user.ID,
 			ActorRole:  user.RoleID,
 			IPAddress:  input.ClientIP,
 			UserAgent:  input.UserAgent,
 			EntityType: "user",
 			EntityID:   user.ID.String(),
-			NewData:    map[string]interface{}{"reason": "user_inactive"},
-		})
-		// Respuesta generica identica a credenciales incorrectas para evitar enumeracion de estado de cuenta
-		return nil, apperrors.New(apperrors.CodeUnauthenticated)
+		}); err != nil {
+			return fmt.Errorf("error registrando login exitoso: %w", err)
+		}
+
+		result = &LoginOutput{
+			AccessToken:        accessToken,
+			RawRefreshToken:    rawRefreshToken,
+			User:               user,
+			Warehouses:         warehouses,
+			MustChangePassword: user.MustChangePassword,
+		}
+		return nil
+	})
+	if err != nil {
+		if failureReason != "" {
+			uc.rateLimiter.RecordFailure(rateLimitKey)
+			_ = uc.auditRepo.Insert(ctx, &auditDomain.AuditEntry{
+				Action:     "auth.login_failed",
+				ActorID:    failedUserID,
+				ActorRole:  failedRole,
+				IPAddress:  input.ClientIP,
+				UserAgent:  input.UserAgent,
+				EntityType: "user",
+				EntityID:   failedEntityID,
+				NewData:    map[string]interface{}{"reason": failureReason},
+			})
+		}
+		return nil, err
 	}
 
 	uc.rateLimiter.RecordSuccess(rateLimitKey)
-
-	accessToken, err := auth.GenerateAccessToken(
-		user.ID,
-		user.Email,
-		user.RoleID,
-		user.TokenVersion,
-		uc.jwtSecret,
-		15*time.Minute,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("error generando access token: %w", err)
-	}
-
-	rawRefreshToken, tokenHash, err := GenerateSecureToken(32)
-	if err != nil {
-		return nil, fmt.Errorf("error generando refresh token: %w", err)
-	}
-
-	familyID := uuid.New()
-	expiresAt := time.Now().UTC().Add(7 * 24 * time.Hour)
-
-	refreshToken := &domain.RefreshToken{
-		FamilyID:  familyID,
-		UserID:    user.ID,
-		TokenHash: tokenHash,
-		IsUsed:    false,
-		IsRevoked: false,
-		ExpiresAt: expiresAt,
-	}
-
-	if err := uc.tokenRepo.Create(ctx, refreshToken); err != nil {
-		return nil, fmt.Errorf("error persistiendo refresh token: %w", err)
-	}
-
-	_ = uc.auditRepo.Insert(ctx, &auditDomain.AuditEntry{
-		Action:     "auth.login_success",
-		ActorID:    &user.ID,
-		ActorRole:  user.RoleID,
-		IPAddress:  input.ClientIP,
-		UserAgent:  input.UserAgent,
-		EntityType: "user",
-		EntityID:   user.ID.String(),
-	})
-
-	return &LoginOutput{
-		AccessToken:        accessToken,
-		RawRefreshToken:    rawRefreshToken,
-		User:               user,
-		MustChangePassword: user.MustChangePassword,
-	}, nil
+	return result, nil
 }

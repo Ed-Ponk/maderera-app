@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -51,6 +52,33 @@ type sharedPostgres struct {
 	cloneSeq       uint64
 }
 
+const (
+	defaultStartupTimeout = 90 * time.Second
+	startupTimeoutEnvVar  = "TESTCONTAINERS_STARTUP_TIMEOUT"
+)
+
+func resolveStartupTimeout() (time.Duration, error) {
+	raw, exists := os.LookupEnv(startupTimeoutEnvVar)
+	if !exists || strings.TrimSpace(raw) == "" {
+		return defaultStartupTimeout, nil
+	}
+
+	d, err := time.ParseDuration(strings.TrimSpace(raw))
+	if err != nil {
+		return 0, fmt.Errorf(
+			"%s=%q tiene un formato inválido (ejemplos válidos: \"90s\", \"2m\"): si Docker tarda en responder, configure una duración positiva válida: %w",
+			startupTimeoutEnvVar, raw, err,
+		)
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf(
+			"%s=%q debe ser mayor que cero (por defecto %s; aumente el valor si Docker está lento al arrancar)",
+			startupTimeoutEnvVar, raw, defaultStartupTimeout,
+		)
+	}
+	return d, nil
+}
+
 var (
 	sharedMu   sync.Mutex
 	sharedInst *sharedPostgres
@@ -64,22 +92,30 @@ func getOrCreateShared(ctx context.Context) (*sharedPostgres, error) {
 		return sharedInst, nil
 	}
 
+	startupTimeout, err := resolveStartupTimeout()
+	if err != nil {
+		return nil, err
+	}
+
 	pgContainer, err := tcpostgres.Run(ctx,
 		"postgres:16-alpine",
 		tcpostgres.WithDatabase("postgres"),
 		tcpostgres.WithUsername("postgres"),
 		tcpostgres.WithPassword("postgres_test_root"),
-		testcontainers.WithWaitStrategy(
+		testcontainers.WithWaitStrategyAndDeadline(startupTimeout,
 			wait.ForSQL("5432/tcp", "pgx", func(host string, port network.Port) string {
-				return fmt.Sprintf("postgres://postgres:postgres_test_root@%s:%s/postgres?sslmode=disable", host, port.Port())
+				return fmt.Sprintf("postgres://postgres:postgres_test_root@%s:%s/postgres?sslmode=disable&connect_timeout=5", host, port.Port())
 			}).
-				WithStartupTimeout(60*time.Second).
+				WithStartupTimeout(startupTimeout).
 				WithPollInterval(100*time.Millisecond).
 				WithQuery("SELECT 1"),
 		),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("error al iniciar contenedor postgres compartido: %w", err)
+		return nil, fmt.Errorf(
+			"error al iniciar contenedor postgres compartido (timeout=%s; puede ser Docker lento o saturado, ajuste %s): %w",
+			startupTimeout, startupTimeoutEnvVar, err,
+		)
 	}
 
 	rootConnStr, err := pgContainer.ConnectionString(ctx, "sslmode=disable")
