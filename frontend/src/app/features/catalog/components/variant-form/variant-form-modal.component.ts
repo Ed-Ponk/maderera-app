@@ -9,27 +9,27 @@ import { CatalogService } from '../../../../core/services/catalog.service';
   standalone: true,
   imports: [CommonModule, ReactiveFormsModule],
   template: `
-    <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div class="w-full max-w-md rounded-2xl bg-white shadow-xl max-h-[90vh] flex flex-col overflow-hidden">
+    <div class="modal-overlay" (click)="onOverlayClick($event)">
+      <div class="modal-card">
         <!-- Header -->
-        <div class="flex items-center justify-between border-b border-gray-100 px-6 py-4">
-          <h2 class="text-lg font-bold text-gray-900">
+        <div class="modal-header">
+          <h2 class="modal-title">
             {{ editingVariant ? 'Editar Atributos' : 'Nueva Variante' }}
           </h2>
-          <button (click)="close.emit()" class="text-gray-400 hover:text-gray-600 text-2xl leading-none">
+          <button class="modal-close" (click)="close.emit()" aria-label="Cerrar">
             &times;
           </button>
         </div>
 
-        <!-- Formulario Dinámico -->
-        <form [formGroup]="form" (ngSubmit)="onSubmit()" class="flex-1 overflow-y-auto p-6 space-y-4">
+        <!-- Form -->
+        <form [formGroup]="form" (ngSubmit)="onSubmit()" class="modal-body">
           @if (!editingVariant) {
-            <!-- Selector de Familia / Producto -->
-            <div>
-              <label class="block text-xs font-semibold uppercase tracking-wider text-gray-600 mb-1">
-                Producto Base *
+            <!-- Product Selector -->
+            <div class="form-group">
+              <label class="form-label">
+                Producto Base <span class="required">*</span>
               </label>
-              <select formControlName="product_id" class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:border-amber-600 focus:outline-none">
+              <select formControlName="product_id" class="form-select">
                 <option value="">Selecciona un producto...</option>
                 @for (prod of products; track prod.id) {
                   <option [value]="prod.id">{{ prod.name }} ({{ prod.code }})</option>
@@ -37,70 +37,226 @@ import { CatalogService } from '../../../../core/services/catalog.service';
               </select>
             </div>
 
-            <!-- SKU opcional -->
-            <div>
-              <label class="block text-xs font-semibold uppercase tracking-wider text-gray-600 mb-1">
-                SKU (Opcional, autogenerado si se omite)
-              </label>
+            <!-- SKU -->
+            <div class="form-group">
+              <label class="form-label">SKU</label>
+              <span class="form-hint">Opcional — se autogenera si se omite</span>
               <input type="text" formControlName="sku" placeholder="Ej. TAB-TOR-2X8X10"
-                class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm uppercase focus:border-amber-600 focus:outline-none" />
+                class="form-input" style="text-transform: uppercase;" />
             </div>
           }
 
-          <!-- Campos Dinámicos de Atributos -->
-          <div formGroupName="attributes" class="space-y-4 pt-2 border-t border-gray-100">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-amber-800">Especificaciones Técnicas</h3>
+          <!-- Dynamic Attributes -->
+          <fieldset formGroupName="attributes" class="form-fieldset">
+            <legend class="fieldset-legend">Especificaciones Técnicas</legend>
 
             @for (attr of attributeDefinitions; track attr.attribute_code) {
-              <div>
-                <label class="block text-xs font-semibold text-gray-700 mb-1">
+              <div class="form-group">
+                <label class="form-label">
                   {{ attr.name }}
-                  @if (attr.is_required) { <span class="text-red-500">*</span> }
+                  @if (attr.is_required) { <span class="required">*</span> }
                   @if (attr.canonical_unit) {
-                    <span class="text-gray-400 font-normal">({{ attr.canonical_unit }})</span>
+                    <span class="form-unit">({{ attr.canonical_unit }})</span>
                   }
                 </label>
 
                 @if (attr.data_type === 'enum') {
-                  <select [formControlName]="attr.attribute_code"
-                    class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:border-amber-600 focus:outline-none capitalize">
+                  <select [formControlName]="attr.attribute_code" class="form-select" style="text-transform: capitalize;">
                     <option value="">Seleccionar {{ attr.name }}...</option>
                     @for (opt of attr.options; track opt) {
                       <option [value]="opt">{{ opt }}</option>
                     }
                   </select>
                 } @else if (attr.data_type === 'numero') {
-                  <input type="number" step="any" [formControlName]="attr.attribute_code" [placeholder]="'Ej. 2' + (attr.canonical_unit ? ' ' + attr.canonical_unit : '')"
-                    class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:border-amber-600 focus:outline-none" />
+                  <input type="number" step="any" [formControlName]="attr.attribute_code"
+                    [placeholder]="'Ej. 2' + (attr.canonical_unit ? ' ' + attr.canonical_unit : '')"
+                    class="form-input" />
                 } @else {
-                  <input type="text" [formControlName]="attr.attribute_code" [placeholder]="'Ingresar ' + attr.name.toLowerCase()"
-                    class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:border-amber-600 focus:outline-none" />
+                  <input type="text" [formControlName]="attr.attribute_code"
+                    [placeholder]="'Ingresar ' + attr.name.toLowerCase()"
+                    class="form-input" />
                 }
               </div>
             }
-          </div>
+          </fieldset>
 
           @if (errorMessage) {
-            <div class="rounded-xl bg-red-50 p-3 text-xs font-medium text-red-700 border border-red-200">
+            <div class="form-error-banner" role="alert">
               {{ errorMessage }}
             </div>
           }
 
-          <!-- Footer / Acciones -->
-          <div class="pt-4 flex justify-end gap-3 border-t border-gray-100">
-            <button type="button" (click)="close.emit()" [disabled]="submitting"
-              class="px-5 py-2.5 rounded-xl border border-gray-300 text-sm font-semibold text-gray-700 hover:bg-gray-50">
+          <!-- Footer Actions -->
+          <div class="modal-footer">
+            <button type="button" class="btn-secondary" (click)="close.emit()" [disabled]="submitting">
               Cancelar
             </button>
-            <button type="submit" [disabled]="form.invalid || submitting"
-              class="px-5 py-2.5 rounded-xl bg-amber-700 text-sm font-semibold text-white hover:bg-amber-800 disabled:opacity-50">
+            <button type="submit" class="btn-primary" [disabled]="form.invalid || submitting">
               {{ submitting ? 'Guardando...' : (editingVariant ? 'Actualizar' : 'Crear Variante') }}
             </button>
           </div>
         </form>
       </div>
     </div>
-  `
+  `,
+  styles: [`
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(0, 0, 0, 0.5);
+      padding: var(--space-4);
+      animation: fadeIn 0.15s ease;
+    }
+    .modal-card {
+      width: 100%;
+      max-width: 480px;
+      background: var(--surface-card);
+      border-radius: var(--radius-xl);
+      box-shadow: var(--shadow-lg);
+      max-height: 90vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: var(--space-5) var(--space-6);
+      border-bottom: 1px solid var(--border-light);
+      flex-shrink: 0;
+    }
+    .modal-title {
+      font-size: var(--font-lg);
+      font-weight: 700;
+      color: var(--text-primary);
+      margin: 0;
+    }
+    .modal-close {
+      width: 32px;
+      height: 32px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: var(--radius-md);
+      background: none;
+      border: none;
+      font-size: 1.5rem;
+      color: var(--text-muted);
+      cursor: pointer;
+      transition: all var(--transition-fast);
+    }
+    .modal-close:hover { background: var(--gray-100); color: var(--text-primary); }
+
+    .modal-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: var(--space-6);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-4);
+    }
+    .form-group {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-1);
+    }
+    .form-label {
+      font-size: var(--font-sm);
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+    .form-hint {
+      font-size: var(--font-xs);
+      color: var(--text-muted);
+    }
+    .form-unit {
+      font-weight: 400;
+      color: var(--text-muted);
+    }
+    .required { color: var(--danger-500); }
+
+    .form-input, .form-select {
+      height: 44px;
+      padding: 0 var(--space-3);
+      border: 1px solid var(--border-medium);
+      border-radius: var(--radius-lg);
+      font-size: var(--font-base);
+      color: var(--text-primary);
+      background: var(--white);
+      outline: none;
+      transition: all var(--transition-fast);
+      width: 100%;
+    }
+    .form-input:focus, .form-select:focus {
+      border-color: var(--primary-500);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+    }
+    .form-input::placeholder { color: var(--text-muted); }
+
+    .form-fieldset {
+      border: none;
+      padding: var(--space-4) 0 0 0;
+      margin: 0;
+      border-top: 1px solid var(--border-light);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-4);
+    }
+    .fieldset-legend {
+      font-size: var(--font-xs);
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--primary-600);
+      padding: 0;
+      margin-bottom: var(--space-2);
+    }
+
+    .form-error-banner {
+      background: var(--danger-50);
+      border: 1px solid var(--danger-100);
+      color: var(--danger-700);
+      padding: var(--space-3);
+      border-radius: var(--radius-lg);
+      font-size: var(--font-sm);
+      font-weight: 500;
+    }
+
+    .modal-footer {
+      display: flex;
+      justify-content: flex-end;
+      gap: var(--space-3);
+      padding-top: var(--space-4);
+      border-top: 1px solid var(--border-light);
+    }
+    .btn-secondary, .btn-primary {
+      height: 44px;
+      padding: 0 var(--space-5);
+      border-radius: var(--radius-lg);
+      font-size: var(--font-base);
+      font-weight: 600;
+      cursor: pointer;
+      border: none;
+      transition: all var(--transition-fast);
+    }
+    .btn-secondary {
+      background: var(--gray-100);
+      color: var(--text-secondary);
+      border: 1px solid var(--border-medium);
+    }
+    .btn-secondary:hover { background: var(--gray-200); }
+    .btn-primary {
+      background: var(--primary-500);
+      color: var(--white);
+    }
+    .btn-primary:hover:not(:disabled) { background: #1d4ed8; }
+    .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+  `]
 })
 export class VariantFormModalComponent implements OnInit {
   private readonly fb = inject(FormBuilder);
@@ -135,6 +291,12 @@ export class VariantFormModalComponent implements OnInit {
         sku: [''],
         attributes: this.fb.group(attrGroup)
       });
+    }
+  }
+
+  onOverlayClick(event: MouseEvent): void {
+    if ((event.target as HTMLElement).classList.contains('modal-overlay')) {
+      this.close.emit();
     }
   }
 

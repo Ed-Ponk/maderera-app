@@ -35,9 +35,9 @@ import { AuthStore } from './core/state/auth.store';
       justify-content: center;
       align-items: center;
       min-height: 100vh;
-      background: #1e293b;
-      color: #ffffff;
-      padding: 1rem;
+      background: var(--header-bg);
+      color: var(--text-on-dark);
+      padding: var(--space-4);
     }
     .splash-content {
       text-align: center;
@@ -46,45 +46,46 @@ import { AuthStore } from './core/state/auth.store';
     .splash-logo {
       font-size: 3.5rem;
       display: block;
-      margin-bottom: 0.75rem;
+      margin-bottom: var(--space-3);
     }
     h2 {
-      font-size: 1.25rem;
+      font-size: var(--font-xl);
       font-weight: 700;
-      margin: 0 0 1.5rem 0;
-      color: #f8fafc;
+      margin: 0 0 var(--space-6) 0;
+      color: var(--gray-50);
     }
     .splash-loader {
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 0.75rem;
+      gap: var(--space-3);
     }
     .splash-loader p {
       margin: 0;
-      font-size: 0.875rem;
-      color: #94a3b8;
+      font-size: var(--font-base);
+      color: var(--gray-400);
     }
     .spinner {
-      width: 24px;
-      height: 24px;
-      border: 3px solid rgba(255, 255, 255, 0.2);
-      border-top-color: #38bdf8;
+      width: 28px;
+      height: 28px;
+      border: 3px solid rgba(255, 255, 255, 0.15);
+      border-top-color: var(--primary-400);
       border-radius: 50%;
       animation: spin 0.8s linear infinite;
-    }
-    @keyframes spin {
-      to { transform: rotate(360deg); }
     }
     .app-layout {
       display: flex;
       flex-direction: column;
       min-height: 100vh;
-      background: #f8fafc;
+      background: var(--surface-bg);
     }
     .app-content {
       flex: 1;
-      padding-bottom: 2rem;
+      padding: var(--content-padding);
+      padding-bottom: var(--space-8);
+      width: 100%;
+      max-width: var(--content-max-width);
+      margin: 0 auto;
     }
   `]
 })

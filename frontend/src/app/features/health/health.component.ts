@@ -8,274 +8,344 @@ import { AuthStore } from '../../core/state/auth.store';
   standalone: true,
   imports: [CommonModule],
   template: `
-    <div class="health-screen">
-      <div class="card main-card">
-        <div class="card-header">
-          <h2>Estado del Sistema</h2>
-          <span class="badge" [class.badge-ok]="healthService.health()?.status === 'ok'"
-                             [class.badge-error]="healthService.health()?.status !== 'ok'">
-            {{ healthService.health()?.status === 'ok' ? 'Operativo' : 'Atención Requerida' }}
-          </span>
-        </div>
-        <p class="description">
-          Monitor de conectividad de los servicios centrales de la Maderera San Judas Tadeo.
-        </p>
+    <!-- Page Header -->
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Estado del Sistema</h1>
+        <p class="page-subtitle">Monitor de conectividad de los servicios centrales.</p>
+      </div>
+      <span class="overall-badge" [class.badge-ok]="healthService.health()?.status === 'ok'"
+                                   [class.badge-error]="healthService.health()?.status !== 'ok'">
+        {{ healthService.health()?.status === 'ok' ? '● Operativo' : '● Atención Requerida' }}
+      </span>
+    </div>
+
+    <div class="health-grid">
+      <!-- Main Status Card -->
+      <div class="card">
+        <h2 class="card-title">Servicios del Sistema</h2>
 
         <div class="services-list">
-          <!-- Componente 1: Servicio API -->
-          <div class="service-item">
+          <!-- API -->
+          <div class="service-row">
             <div class="service-info">
-              <span class="service-icon">⚡</span>
+              <span class="service-icon" aria-hidden="true">⚡</span>
               <div>
-                <strong>Servicio API</strong>
-                <span class="service-type">Backend Go Monolito Modular</span>
+                <strong class="service-name">Servicio API</strong>
+                <span class="service-desc">Backend Go Monolito Modular</span>
               </div>
             </div>
-            <div class="service-status">
-              @if (healthService.health()?.status === 'ok') {
-                <span class="status-tag tag-ok">OK</span>
-              } @else {
-                <span class="status-tag tag-error">ERROR</span>
-              }
-            </div>
+            <span class="status-tag" [class.tag-ok]="healthService.health()?.status === 'ok'"
+                                     [class.tag-error]="healthService.health()?.status !== 'ok'">
+              {{ healthService.health()?.status === 'ok' ? 'OK' : 'ERROR' }}
+            </span>
           </div>
 
-          <!-- Componente 2: Base de Datos -->
-          <div class="service-item">
+          <!-- Database -->
+          <div class="service-row">
             <div class="service-info">
-              <span class="service-icon">🗄️</span>
+              <span class="service-icon" aria-hidden="true">🗄️</span>
               <div>
-                <strong>Base de Datos</strong>
-                <span class="service-type">PostgreSQL 16 (btree_gist)</span>
+                <strong class="service-name">Base de Datos</strong>
+                <span class="service-desc">PostgreSQL 16 (btree_gist)</span>
               </div>
             </div>
-            <div class="service-status">
-              @if (healthService.health()?.database === 'ok') {
-                <span class="status-tag tag-ok">Conectado</span>
-              } @else {
-                <span class="status-tag tag-error">Desconectado</span>
-              }
-            </div>
+            <span class="status-tag" [class.tag-ok]="healthService.health()?.database === 'ok'"
+                                     [class.tag-error]="healthService.health()?.database !== 'ok'">
+              {{ healthService.health()?.database === 'ok' ? 'Conectado' : 'Desconectado' }}
+            </span>
           </div>
         </div>
 
-        <!-- Metadatos de conexión -->
-        <div class="meta-section">
+        <!-- Connection Metadata -->
+        <div class="meta-row">
           <div class="meta-item">
-            <span class="meta-label">Latencia Red:</span>
+            <span class="meta-label">Latencia Red</span>
             <span class="meta-value">{{ healthService.health()?.latencyMs ?? 0 }} ms</span>
           </div>
           <div class="meta-item">
-            <span class="meta-label">Comprobación:</span>
+            <span class="meta-label">Última comprobación</span>
             <span class="meta-value">
               {{ healthService.health()?.checkedAt ? (healthService.health()?.checkedAt | date:'HH:mm:ss') : 'Pendiente' }}
             </span>
           </div>
         </div>
-
-        <!-- Métricas Detalladas: Solo Dueño y Administrativo (Requisito 9) -->
-        @if (store.canViewHealthDetails()) {
-          <div class="details-section">
-            <h3 class="details-title">Métricas Internas (Uso Administrativo)</h3>
-            @if (healthService.details(); as d) {
-              <div class="details-grid">
-                <div class="detail-card">
-                  <span class="detail-label">Latencia Interna BD</span>
-                  <span class="detail-value">{{ d.database.latency_ms.toFixed(2) }} ms</span>
-                </div>
-                <div class="detail-card">
-                  <span class="detail-label">Tiempo Activo (Uptime)</span>
-                  <span class="detail-value">{{ formatUptime(d.uptime_seconds) }}</span>
-                </div>
-                <div class="detail-card">
-                  <span class="detail-label">Estado de Conexión</span>
-                  <span class="detail-value text-success">{{ d.database.status }}</span>
-                </div>
-              </div>
-            } @else {
-              <div class="details-loading">
-                <span class="spinner-small"></span> Obteniendo métricas del servidor...
-              </div>
-            }
-          </div>
-        }
-
-        @if (healthService.error()) {
-          <div class="error-banner">
-            {{ healthService.error() }}
-          </div>
-        }
-
-        <button class="btn-refresh" 
-                (click)="refreshHealth()" 
-                [disabled]="healthService.loading()">
-          @if (healthService.loading()) {
-            <span>Comprobando conexión...</span>
-          } @else {
-            <span>🔄 Actualizar Estado</span>
-          }
-        </button>
       </div>
+
+      <!-- Detailed Metrics (Restricted) -->
+      @if (store.canViewHealthDetails()) {
+        <div class="card">
+          <h2 class="card-title">Métricas Internas</h2>
+          <span class="card-label">Uso Administrativo</span>
+
+          @if (healthService.details(); as d) {
+            <div class="metrics-grid">
+              <div class="metric-card">
+                <span class="metric-label">Latencia Interna BD</span>
+                <span class="metric-value">{{ d.database.latency_ms.toFixed(2) }} ms</span>
+              </div>
+              <div class="metric-card">
+                <span class="metric-label">Tiempo Activo (Uptime)</span>
+                <span class="metric-value">{{ formatUptime(d.uptime_seconds) }}</span>
+              </div>
+              <div class="metric-card">
+                <span class="metric-label">Estado de Conexión</span>
+                <span class="metric-value metric-success">{{ d.database.status }}</span>
+              </div>
+            </div>
+          } @else {
+            <div class="loading-inline">
+              <span class="spinner-sm"></span>
+              <span>Obteniendo métricas del servidor...</span>
+            </div>
+          }
+        </div>
+      }
     </div>
+
+    <!-- Error Banner -->
+    @if (healthService.error()) {
+      <div class="error-banner">
+        <span aria-hidden="true">⚠️</span>
+        {{ healthService.error() }}
+      </div>
+    }
+
+    <!-- Refresh Button -->
+    <button class="btn-refresh"
+            (click)="refreshHealth()"
+            [disabled]="healthService.loading()">
+      @if (healthService.loading()) {
+        <span class="spinner-btn"></span>
+        <span>Comprobando conexión...</span>
+      } @else {
+        <span>🔄 Actualizar Estado</span>
+      }
+    </button>
   `,
   styles: [`
-    .health-screen {
-      padding: 1rem;
-      max-width: 480px;
-      margin: 0 auto;
-    }
-    .card {
-      background: #ffffff;
-      border-radius: 12px;
-      padding: 1.25rem;
-      box-shadow: 0 1px 3px rgba(0,0,0,0.1), 0 1px 2px rgba(0,0,0,0.06);
-      border: 1px solid #e2e8f0;
-    }
-    .card-header {
+    /* ---- Page Header ---- */
+    .page-header {
       display: flex;
+      flex-wrap: wrap;
       justify-content: space-between;
-      align-items: center;
-      margin-bottom: 0.5rem;
+      align-items: flex-start;
+      gap: var(--space-3);
+      margin-bottom: var(--space-5);
     }
-    .card-header h2 {
-      font-size: 1.15rem;
+    .page-title {
+      font-size: var(--font-xl);
       font-weight: 700;
-      color: #0f172a;
+      color: var(--text-primary);
       margin: 0;
     }
-    .description {
-      font-size: 0.85rem;
-      color: #64748b;
-      margin-bottom: 1.25rem;
+    .page-subtitle {
+      font-size: var(--font-base);
+      color: var(--text-tertiary);
+      margin: var(--space-1) 0 0 0;
     }
-    .badge {
-      font-size: 0.75rem;
+    .overall-badge {
+      font-size: var(--font-sm);
       font-weight: 700;
-      padding: 0.25rem 0.6rem;
-      border-radius: 9999px;
+      padding: 4px 12px;
+      border-radius: var(--radius-full);
     }
-    .badge-ok { background: #dcfce7; color: #15803d; }
-    .badge-error { background: #fee2e2; color: #b91c1c; }
+    .badge-ok { background: var(--success-100); color: var(--success-700); }
+    .badge-error { background: var(--danger-100); color: var(--danger-700); }
+
+    /* ---- Grid ---- */
+    .health-grid {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-4);
+      margin-bottom: var(--space-5);
+    }
+
+    /* ---- Cards ---- */
+    .card {
+      background: var(--surface-card);
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius-xl);
+      padding: var(--space-5);
+      box-shadow: var(--shadow-xs);
+    }
+    .card-title {
+      font-size: var(--font-md);
+      font-weight: 700;
+      color: var(--text-primary);
+      margin: 0 0 var(--space-1) 0;
+    }
+    .card-label {
+      display: block;
+      font-size: var(--font-xs);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      margin-bottom: var(--space-4);
+    }
+
+    /* ---- Services ---- */
     .services-list {
       display: flex;
       flex-direction: column;
-      gap: 0.75rem;
-      margin-bottom: 1.25rem;
+      gap: var(--space-3);
+      margin: var(--space-4) 0;
     }
-    .service-item {
+    .service-row {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 0.75rem 1rem;
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      border-radius: 8px;
+      padding: var(--space-3) var(--space-4);
+      background: var(--gray-50);
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius-lg);
     }
     .service-info {
       display: flex;
       align-items: center;
-      gap: 0.75rem;
+      gap: var(--space-3);
     }
     .service-icon { font-size: 1.25rem; }
-    .service-info strong {
+    .service-name {
       display: block;
-      font-size: 0.9rem;
-      color: #1e293b;
+      font-size: var(--font-base);
+      color: var(--text-primary);
+      font-weight: 600;
     }
-    .service-type { font-size: 0.75rem; color: #64748b; }
+    .service-desc {
+      display: block;
+      font-size: var(--font-xs);
+      color: var(--text-tertiary);
+    }
     .status-tag {
-      font-size: 0.75rem;
+      font-size: var(--font-xs);
       font-weight: 700;
-      padding: 0.2rem 0.5rem;
-      border-radius: 4px;
+      padding: 3px 10px;
+      border-radius: var(--radius-sm);
     }
-    .tag-ok { background: #dcfce7; color: #166534; }
-    .tag-error { background: #fee2e2; color: #991b1b; }
-    .meta-section {
-      border-top: 1px solid #e2e8f0;
-      padding-top: 0.75rem;
-      margin-bottom: 1.25rem;
+    .tag-ok { background: var(--success-100); color: var(--success-700); }
+    .tag-error { background: var(--danger-100); color: var(--danger-700); }
+
+    /* ---- Meta row ---- */
+    .meta-row {
       display: flex;
       justify-content: space-between;
+      border-top: 1px solid var(--border-light);
+      padding-top: var(--space-3);
+      gap: var(--space-4);
     }
-    .meta-item { font-size: 0.75rem; }
-    .meta-label { color: #64748b; margin-right: 0.25rem; }
-    .meta-value { font-weight: 600; color: #0f172a; }
-    .details-section {
-      background: #f1f5f9;
-      border: 1px solid #cbd5e1;
-      border-radius: 8px;
-      padding: 0.875rem;
-      margin-bottom: 1.25rem;
+    .meta-item {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
     }
-    .details-title {
-      font-size: 0.8125rem;
-      font-weight: 700;
-      color: #334155;
-      margin: 0 0 0.5rem 0;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
+    .meta-label {
+      font-size: var(--font-xs);
+      color: var(--text-tertiary);
     }
-    .details-grid {
+    .meta-value {
+      font-size: var(--font-base);
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    /* ---- Metrics Grid ---- */
+    .metrics-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 0.5rem;
+      gap: var(--space-3);
     }
-    .detail-card {
-      background: #ffffff;
-      padding: 0.5rem;
-      border-radius: 6px;
-      border: 1px solid #e2e8f0;
+    .metric-card {
+      background: var(--gray-50);
+      padding: var(--space-3);
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--border-light);
     }
-    .detail-label {
+    .metric-label {
       display: block;
-      font-size: 0.7rem;
-      color: #64748b;
+      font-size: var(--font-xs);
+      color: var(--text-tertiary);
+      margin-bottom: 2px;
     }
-    .detail-value {
-      font-size: 0.9375rem;
+    .metric-value {
+      font-size: var(--font-md);
       font-weight: 700;
-      color: #0f172a;
+      color: var(--text-primary);
     }
-    .text-success { color: #16a34a; text-transform: uppercase; }
-    .details-loading {
-      font-size: 0.8125rem;
-      color: #64748b;
+    .metric-success { color: var(--success-600); text-transform: uppercase; }
+
+    /* ---- Loading inline ---- */
+    .loading-inline {
       display: flex;
       align-items: center;
-      gap: 0.4rem;
+      gap: var(--space-2);
+      font-size: var(--font-sm);
+      color: var(--text-tertiary);
     }
-    .spinner-small {
-      width: 14px;
-      height: 14px;
-      border: 2px solid #94a3b8;
-      border-top-color: #2563eb;
+    .spinner-sm {
+      width: 16px;
+      height: 16px;
+      border: 2px solid var(--gray-300);
+      border-top-color: var(--primary-500);
       border-radius: 50%;
       animation: spin 0.8s linear infinite;
     }
+
+    /* ---- Error Banner ---- */
     .error-banner {
-      background: #fef2f2;
-      border: 1px solid #fecaca;
-      color: #991b1b;
-      padding: 0.75rem;
-      border-radius: 6px;
-      font-size: 0.8rem;
-      margin-bottom: 1rem;
+      display: flex;
+      align-items: center;
+      gap: var(--space-2);
+      background: var(--danger-50);
+      border: 1px solid var(--danger-100);
+      color: var(--danger-700);
+      padding: var(--space-3) var(--space-4);
+      border-radius: var(--radius-lg);
+      font-size: var(--font-sm);
+      margin-bottom: var(--space-4);
     }
+
+    /* ---- Refresh button ---- */
     .btn-refresh {
       width: 100%;
+      max-width: 400px;
       height: 48px;
-      background: #2563eb;
-      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: var(--space-2);
+      background: var(--primary-500);
+      color: var(--white);
       border: none;
-      border-radius: 8px;
-      font-size: 0.95rem;
+      border-radius: var(--radius-lg);
+      font-size: var(--font-md);
       font-weight: 600;
       cursor: pointer;
+      transition: all var(--transition-fast);
     }
     .btn-refresh:hover:not(:disabled) { background: #1d4ed8; }
-    .btn-refresh:disabled { background: #94a3b8; cursor: not-allowed; }
-    @keyframes spin { to { transform: rotate(360deg); } }
+    .btn-refresh:disabled { background: var(--gray-400); cursor: not-allowed; }
+    .spinner-btn {
+      width: 18px;
+      height: 18px;
+      border: 2px solid rgba(255, 255, 255, 0.3);
+      border-top-color: var(--white);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+
+    /* ---- Responsive ---- */
+    @media (min-width: 768px) {
+      .page-title { font-size: var(--font-2xl); }
+      .health-grid {
+        flex-direction: row;
+      }
+      .health-grid .card { flex: 1; }
+      .metrics-grid {
+        grid-template-columns: 1fr 1fr 1fr;
+      }
+    }
   `]
 })
 export class HealthComponent implements OnInit {

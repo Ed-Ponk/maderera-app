@@ -10,28 +10,27 @@ import { CatalogService } from '../../../../core/services/catalog.service';
   standalone: true,
   imports: [CommonModule, ReactiveFormsModule],
   template: `
-    <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div class="w-full max-w-sm rounded-2xl bg-white shadow-xl overflow-hidden flex flex-col">
+    <div class="modal-overlay" (click)="onOverlayClick($event)">
+      <div class="modal-card">
         <!-- Header -->
-        <div class="flex items-center justify-between border-b border-gray-100 px-6 py-4">
+        <div class="modal-header">
           <div>
-            <h2 class="text-base font-bold text-gray-900">Fijar Precio de Venta</h2>
-            <p class="text-xs text-gray-500 font-mono">{{ variant.sku }}</p>
+            <h2 class="modal-title">Fijar Precio de Venta</h2>
+            <p class="modal-subtitle">{{ variant.sku }}</p>
           </div>
-          <button (click)="close.emit()" class="text-gray-400 hover:text-gray-600 text-2xl leading-none">
+          <button class="modal-close" (click)="close.emit()" aria-label="Cerrar">
             &times;
           </button>
         </div>
 
         <!-- Form -->
-        <form [formGroup]="form" (ngSubmit)="onSubmit()" class="p-6 space-y-4">
+        <form [formGroup]="form" (ngSubmit)="onSubmit()" class="modal-body">
           <!-- Sede -->
-          <div>
-            <label class="block text-xs font-semibold uppercase tracking-wider text-gray-600 mb-1">
-              Sede Operativa *
+          <div class="form-group">
+            <label class="form-label">
+              Sede Operativa <span class="required">*</span>
             </label>
-            <select formControlName="warehouse_id" (change)="onWarehouseChange()"
-              class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:border-amber-600 focus:outline-none">
+            <select formControlName="warehouse_id" (change)="onWarehouseChange()" class="form-select">
               @for (wh of warehouses; track wh.id) {
                 <option [value]="wh.id">{{ wh.name }} ({{ wh.code }})</option>
               }
@@ -39,46 +38,200 @@ import { CatalogService } from '../../../../core/services/catalog.service';
           </div>
 
           <!-- Precio -->
-          <div>
-            <label class="block text-xs font-semibold uppercase tracking-wider text-gray-600 mb-1">
-              Precio en Soles (PEN) *
+          <div class="form-group">
+            <label class="form-label">
+              Precio en Soles (PEN) <span class="required">*</span>
             </label>
-            <div class="relative">
-              <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400 font-bold text-sm">
-                S/
-              </span>
+            <div class="input-with-prefix">
+              <span class="input-prefix">S/</span>
               <input type="number" step="0.01" min="0.01" formControlName="price" placeholder="0.00"
-                class="w-full pl-9 pr-24 rounded-xl border border-gray-300 py-2.5 text-sm font-semibold text-gray-900 focus:border-amber-600 focus:outline-none" />
-              <span class="absolute inset-y-0 right-0 pr-3.5 flex items-center pointer-events-none text-xs text-gray-400 font-medium">
-                / {{ unitLabel }}
-              </span>
+                class="form-input price-input" />
+              <span class="input-suffix">/ {{ unitLabel }}</span>
             </div>
-            <p class="mt-1 text-xs text-gray-400">
-              Unidad canónica: {{ unitLabel }}.
-            </p>
+            <span class="form-hint">Unidad canónica: {{ unitLabel }}.</span>
           </div>
 
           @if (errorMessage) {
-            <div class="rounded-xl bg-red-50 p-3 text-xs font-medium text-red-700 border border-red-200">
+            <div class="form-error-banner" role="alert">
               {{ errorMessage }}
             </div>
           }
 
-          <!-- Botones -->
-          <div class="pt-4 flex justify-end gap-3 border-t border-gray-100">
-            <button type="button" (click)="close.emit()" [disabled]="submitting"
-              class="px-5 py-2.5 rounded-xl border border-gray-300 text-sm font-semibold text-gray-700 hover:bg-gray-50">
+          <!-- Footer -->
+          <div class="modal-footer">
+            <button type="button" class="btn-secondary" (click)="close.emit()" [disabled]="submitting">
               Cancelar
             </button>
-            <button type="submit" [disabled]="form.invalid || submitting"
-              class="px-5 py-2.5 rounded-xl bg-amber-700 text-sm font-semibold text-white hover:bg-amber-800 disabled:opacity-50">
+            <button type="submit" class="btn-primary" [disabled]="form.invalid || submitting">
               {{ submitting ? 'Guardando...' : 'Guardar Precio' }}
             </button>
           </div>
         </form>
       </div>
     </div>
-  `
+  `,
+  styles: [`
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(0, 0, 0, 0.5);
+      padding: var(--space-4);
+      animation: fadeIn 0.15s ease;
+    }
+    .modal-card {
+      width: 100%;
+      max-width: 420px;
+      background: var(--surface-card);
+      border-radius: var(--radius-xl);
+      box-shadow: var(--shadow-lg);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .modal-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      padding: var(--space-5) var(--space-6);
+      border-bottom: 1px solid var(--border-light);
+    }
+    .modal-title {
+      font-size: var(--font-lg);
+      font-weight: 700;
+      color: var(--text-primary);
+      margin: 0;
+    }
+    .modal-subtitle {
+      font-size: var(--font-sm);
+      color: var(--text-tertiary);
+      margin: 2px 0 0 0;
+      font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+    }
+    .modal-close {
+      width: 32px;
+      height: 32px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: var(--radius-md);
+      background: none;
+      border: none;
+      font-size: 1.5rem;
+      color: var(--text-muted);
+      cursor: pointer;
+      transition: all var(--transition-fast);
+    }
+    .modal-close:hover { background: var(--gray-100); color: var(--text-primary); }
+
+    .modal-body {
+      padding: var(--space-6);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-4);
+    }
+    .form-group {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-1);
+    }
+    .form-label {
+      font-size: var(--font-sm);
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+    .form-hint {
+      font-size: var(--font-xs);
+      color: var(--text-muted);
+    }
+    .required { color: var(--danger-500); }
+
+    .form-input, .form-select {
+      height: 44px;
+      padding: 0 var(--space-3);
+      border: 1px solid var(--border-medium);
+      border-radius: var(--radius-lg);
+      font-size: var(--font-base);
+      color: var(--text-primary);
+      background: var(--white);
+      outline: none;
+      transition: all var(--transition-fast);
+      width: 100%;
+    }
+    .form-input:focus, .form-select:focus {
+      border-color: var(--primary-500);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+    }
+
+    .input-with-prefix {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+    .input-prefix {
+      position: absolute;
+      left: var(--space-3);
+      color: var(--text-muted);
+      font-weight: 600;
+      font-size: var(--font-base);
+      pointer-events: none;
+    }
+    .input-suffix {
+      position: absolute;
+      right: var(--space-3);
+      color: var(--text-muted);
+      font-size: var(--font-sm);
+      pointer-events: none;
+    }
+    .price-input {
+      padding-left: 2.25rem;
+      padding-right: 5rem;
+      font-weight: 600;
+    }
+
+    .form-error-banner {
+      background: var(--danger-50);
+      border: 1px solid var(--danger-100);
+      color: var(--danger-700);
+      padding: var(--space-3);
+      border-radius: var(--radius-lg);
+      font-size: var(--font-sm);
+      font-weight: 500;
+    }
+
+    .modal-footer {
+      display: flex;
+      justify-content: flex-end;
+      gap: var(--space-3);
+      padding-top: var(--space-4);
+      border-top: 1px solid var(--border-light);
+    }
+    .btn-secondary, .btn-primary {
+      height: 44px;
+      padding: 0 var(--space-5);
+      border-radius: var(--radius-lg);
+      font-size: var(--font-base);
+      font-weight: 600;
+      cursor: pointer;
+      border: none;
+      transition: all var(--transition-fast);
+    }
+    .btn-secondary {
+      background: var(--gray-100);
+      color: var(--text-secondary);
+      border: 1px solid var(--border-medium);
+    }
+    .btn-secondary:hover { background: var(--gray-200); }
+    .btn-primary {
+      background: var(--primary-500);
+      color: var(--white);
+    }
+    .btn-primary:hover:not(:disabled) { background: #1d4ed8; }
+    .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+  `]
 })
 export class PriceModalComponent implements OnInit {
   private readonly fb = inject(FormBuilder);
@@ -107,6 +260,12 @@ export class PriceModalComponent implements OnInit {
       warehouse_id: [selectedWh, Validators.required],
       price: [currentPrice, [Validators.required, Validators.min(0.0001)]]
     });
+  }
+
+  onOverlayClick(event: MouseEvent): void {
+    if ((event.target as HTMLElement).classList.contains('modal-overlay')) {
+      this.close.emit();
+    }
   }
 
   onWarehouseChange(): void {
