@@ -2,12 +2,12 @@ package usecases
 
 import (
 	"context"
+	"maderera/backend/internal/identity/repositories"
 
 	"github.com/google/uuid"
 
 	auditDomain "maderera/backend/internal/audit/domain"
 	auditRepos "maderera/backend/internal/audit/repositories"
-	"maderera/backend/internal/identity/repositories"
 )
 
 type LogoutInput struct {
@@ -37,23 +37,27 @@ func (uc *LogoutUseCase) Execute(ctx context.Context, input LogoutInput) error {
 	if input.RawRefreshToken != "" {
 		tokenHash := HashTokenString(input.RawRefreshToken)
 		// Revocar el token o familia
-		_ = uc.tokenRepo.RevokeFamily(ctx, uuid.Nil) // Opcional revocar token específico
-		// O si tenemos actorID, revocar refresh tokens activos
-		if input.ActorID != nil {
-			_ = uc.tokenRepo.RevokeAllForUser(ctx, *input.ActorID)
+		if err := uc.tokenRepo.RevokeFamilyByTokenHash(ctx, tokenHash); err != nil {
+			return err
 		}
-		_ = tokenHash
 	}
 
-	_ = uc.auditRepo.Insert(ctx, &auditDomain.AuditEntry{
+	if err := uc.auditRepo.Insert(ctx, &auditDomain.AuditEntry{
 		Action:     "auth.logout",
 		ActorID:    input.ActorID,
 		ActorRole:  input.ActorRole,
 		IPAddress:  input.ClientIP,
 		UserAgent:  input.UserAgent,
 		EntityType: "user",
-		EntityID:   func() string { if input.ActorID != nil { return input.ActorID.String() } ; return "" }(),
-	})
+		EntityID: func() string {
+			if input.ActorID != nil {
+				return input.ActorID.String()
+			}
+			return ""
+		}(),
+	}); err != nil {
+		return err
+	}
 
 	return nil
 }

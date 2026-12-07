@@ -9,9 +9,23 @@ export interface ApiError {
   details?: Record<string, unknown>;
 }
 
+function isApiError(error: unknown): error is ApiError {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    !(error instanceof HttpErrorResponse) &&
+    'code' in error &&
+    'message' in error
+  );
+}
+
 export const errorInterceptor: HttpInterceptorFn = (req, next) => {
   return next(req).pipe(
-    catchError((error: HttpErrorResponse) => {
+    catchError((error: HttpErrorResponse | ApiError) => {
+      if (isApiError(error)) {
+        return throwError(() => error);
+      }
+
       let apiError: ApiError = {
         code: 'network_error',
         message: 'No se pudo conectar con el servidor. Verifica tu conexión a internet.',

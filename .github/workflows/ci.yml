@@ -66,6 +66,19 @@ jobs:
           cd frontend
           npm run lint:boundaries
 
+      - name: Ejecutar pruebas de Angular con Jest
+        run: node scripts/test-ci.mjs
+        working-directory: frontend
+
+      - name: Conservar resultados de Jest
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: angular-jest-results
+          path: |
+            frontend/dist/jest-ci/run-*/expected.json
+            frontend/dist/jest-ci/run-*/results.json
+
       - name: Compilar Frontend en Producción
         run: |
           cd frontend
