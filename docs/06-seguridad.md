@@ -586,7 +586,7 @@ security-audit:
     - name: Set up Go
       uses: actions/setup-go@v5
       with:
-        go-version: '1.23'
+        go-version: '1.26.11'
 
     - name: Escaneo de vulnerabilidades en Go
       run: |
