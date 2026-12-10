@@ -13,10 +13,9 @@ export interface SelectedVariantPayload {
 }
 
 @Component({
-  selector: 'app-variant-picker-modal',
-  standalone: true,
-  imports: [CommonModule],
-  template: `
+    selector: 'app-variant-picker-modal',
+    imports: [CommonModule],
+    template: `
     <div class="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4 backdrop-blur-sm">
       <div class="w-full max-w-lg bg-white rounded-t-2xl sm:rounded-2xl p-4 max-h-[85vh] flex flex-col shadow-xl">
         <div class="flex items-center justify-between pb-3 border-b border-gray-100">

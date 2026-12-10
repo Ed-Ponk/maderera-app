@@ -6,10 +6,9 @@ import { PASSWORD_POLICY, validatePasswordPolicy } from '../../core/constants/pa
 import { getAuthErrorMessage } from '../../core/utils/auth-error-mapper';
 
 @Component({
-  selector: 'app-change-password',
-  standalone: true,
-  imports: [CommonModule, FormsModule],
-  template: `
+    selector: 'app-change-password',
+    imports: [CommonModule, FormsModule],
+    template: `
     <div class="pwd-container">
       <div class="pwd-card">
         <div class="pwd-header">
@@ -96,7 +95,7 @@ import { getAuthErrorMessage } from '../../core/utils/auth-error-mapper';
       </div>
     </div>
   `,
-  styles: [`
+    styles: [`
     .pwd-container {
       display: flex;
       justify-content: center;

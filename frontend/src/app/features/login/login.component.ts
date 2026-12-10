@@ -6,10 +6,9 @@ import { AuthService } from '../../core/services/auth.service';
 import { getAuthErrorMessage } from '../../core/utils/auth-error-mapper';
 
 @Component({
-  selector: 'app-login',
-  standalone: true,
-  imports: [CommonModule, FormsModule],
-  template: `
+    selector: 'app-login',
+    imports: [CommonModule, FormsModule],
+    template: `
     <div class="login-wrapper">
       <div class="login-card">
         <!-- Encabezado con Logo Vectorial de Marca -->
@@ -164,7 +163,7 @@ import { getAuthErrorMessage } from '../../core/utils/auth-error-mapper';
       </div>
     </div>
   `,
-  styles: [`
+    styles: [`
     .login-wrapper {
       display: flex;
       justify-content: center;

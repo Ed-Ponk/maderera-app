@@ -6,11 +6,10 @@ import { AdjustmentStore } from '../../state/adjustment.store';
 import { SelectedVariantPayload, VariantPickerModalComponent } from '../components/variant-picker-modal.component';
 
 @Component({
-  selector: 'app-adjustment-page',
-  standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, VariantPickerModalComponent],
-  providers: [AdjustmentStore],
-  template: `
+    selector: 'app-adjustment-page',
+    imports: [CommonModule, FormsModule, RouterModule, VariantPickerModalComponent],
+    providers: [AdjustmentStore],
+    template: `
     <div class="min-h-screen bg-gray-50 pb-28">
       <!-- Header -->
       <header class="sticky top-0 z-30 bg-white border-b border-gray-200 px-4 py-3 flex items-center justify-between shadow-sm">

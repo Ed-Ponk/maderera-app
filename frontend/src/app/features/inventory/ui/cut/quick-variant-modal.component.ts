@@ -6,10 +6,9 @@ import { Product, Variant } from '../../../../core/models/catalog.models';
 import { SelectedVariantPayload } from '../components/variant-picker-modal.component';
 
 @Component({
-  selector: 'app-quick-variant-modal',
-  standalone: true,
-  imports: [CommonModule, FormsModule],
-  template: `
+    selector: 'app-quick-variant-modal',
+    imports: [CommonModule, FormsModule],
+    template: `
     <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
       <div class="w-full max-w-md bg-white rounded-2xl p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
         <div class="flex items-center justify-between border-b pb-2">

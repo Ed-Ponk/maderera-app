@@ -4,11 +4,10 @@ import { RouterModule } from '@angular/router';
 import { UnregularizedStockStore } from '../../state/unregularized-stock.store';
 
 @Component({
-  selector: 'app-unregularized-page',
-  standalone: true,
-  imports: [CommonModule, RouterModule],
-  providers: [UnregularizedStockStore],
-  template: `
+    selector: 'app-unregularized-page',
+    imports: [CommonModule, RouterModule],
+    providers: [UnregularizedStockStore],
+    template: `
     <div class="min-h-screen bg-gray-50 pb-20">
       <!-- Header -->
       <header class="sticky top-0 z-30 bg-white border-b border-gray-200 px-4 py-3 flex items-center justify-between shadow-sm">

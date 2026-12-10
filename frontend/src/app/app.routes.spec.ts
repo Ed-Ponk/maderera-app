@@ -8,10 +8,9 @@ import { AuthStore } from './core/state/auth.store';
 import { UserRole } from './core/models/auth.models';
 
 @Component({
-  selector: 'app-test-route-host',
-  standalone: true,
-  imports: [RouterOutlet],
-  template: '<router-outlet></router-outlet>'
+    selector: 'app-test-route-host',
+    imports: [RouterOutlet],
+    template: '<router-outlet></router-outlet>'
 })
 class TestHostComponent {}
 

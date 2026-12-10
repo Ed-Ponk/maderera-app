@@ -9,10 +9,9 @@ import { VariantFormModalComponent } from '../variant-form/variant-form-modal.co
 import { PriceModalComponent } from '../price-modal/price-modal.component';
 
 @Component({
-  selector: 'app-catalog-list',
-  standalone: true,
-  imports: [CommonModule, VariantFormModalComponent, PriceModalComponent],
-  template: `
+    selector: 'app-catalog-list',
+    imports: [CommonModule, VariantFormModalComponent, PriceModalComponent],
+    template: `
     <!-- Page Header -->
     <div class="page-header">
       <div class="page-header-text">
@@ -249,7 +248,7 @@ import { PriceModalComponent } from '../price-modal/price-modal.component';
       />
     }
   `,
-  styles: [`
+    styles: [`
     /* ---- Page Header ---- */
     .page-header {
       display: flex;

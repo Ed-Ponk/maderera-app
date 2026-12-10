@@ -5,10 +5,9 @@ import { ReceiveLineItemState } from '../../state/receive-transfer.store';
 import { DifferenceReason } from '../../data-access/transfers.models';
 
 @Component({
-  selector: 'app-receive-line-card',
-  standalone: true,
-  imports: [CommonModule, FormsModule],
-  template: `
+    selector: 'app-receive-line-card',
+    imports: [CommonModule, FormsModule],
+    template: `
     <div class="bg-white rounded-xl border p-4 shadow-sm space-y-3"
          [class.border-amber-300]="hasDifference()"
          [class.bg-amber-50]="hasDifference()"

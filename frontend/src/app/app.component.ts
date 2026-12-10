@@ -5,10 +5,9 @@ import { HeaderComponent } from './layout/header/header.component';
 import { AuthStore } from './core/state/auth.store';
 
 @Component({
-  selector: 'app-root',
-  standalone: true,
-  imports: [CommonModule, RouterOutlet, HeaderComponent],
-  template: `
+    selector: 'app-root',
+    imports: [CommonModule, RouterOutlet, HeaderComponent],
+    template: `
     @if (store.isInitializing()) {
       <div class="splash-screen">
         <div class="splash-content">
@@ -29,7 +28,7 @@ import { AuthStore } from './core/state/auth.store';
       </div>
     }
   `,
-  styles: [`
+    styles: [`
     .splash-screen {
       display: flex;
       justify-content: center;

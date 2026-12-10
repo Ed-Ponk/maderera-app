@@ -7,10 +7,9 @@ import { AuthStore } from '../../../../core/state/auth.store';
 import { DifferenceReason } from '../../data-access/transfers.models';
 
 @Component({
-  selector: 'app-receive-page',
-  standalone: true,
-  imports: [CommonModule, RouterModule, ReceiveLineCardComponent],
-  template: `
+    selector: 'app-receive-page',
+    imports: [CommonModule, RouterModule, ReceiveLineCardComponent],
+    template: `
     <div class="max-w-2xl mx-auto p-4 space-y-5 pb-24">
       <!-- Encabezado con retroceso -->
       <div class="flex items-center justify-between border-b pb-3 border-gray-200">

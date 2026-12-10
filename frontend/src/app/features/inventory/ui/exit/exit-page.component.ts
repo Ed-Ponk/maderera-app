@@ -6,11 +6,10 @@ import { ExitStore } from '../../state/exit.store';
 import { SelectedVariantPayload, VariantPickerModalComponent } from '../components/variant-picker-modal.component';
 
 @Component({
-  selector: 'app-exit-page',
-  standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, VariantPickerModalComponent],
-  providers: [ExitStore],
-  template: `
+    selector: 'app-exit-page',
+    imports: [CommonModule, FormsModule, RouterModule, VariantPickerModalComponent],
+    providers: [ExitStore],
+    template: `
     <div class="min-h-screen bg-gray-50 pb-28">
       <!-- Header -->
       <header class="sticky top-0 z-30 bg-white border-b border-gray-200 px-4 py-3 flex items-center justify-between shadow-sm">

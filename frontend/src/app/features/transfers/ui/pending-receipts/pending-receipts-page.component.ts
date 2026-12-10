@@ -7,10 +7,9 @@ import { AuthStore } from '../../../../core/state/auth.store';
 import { TransferStatus } from '../../data-access/transfers.models';
 
 @Component({
-  selector: 'app-pending-receipts-page',
-  standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule],
-  template: `
+    selector: 'app-pending-receipts-page',
+    imports: [CommonModule, FormsModule, RouterModule],
+    template: `
     <div class="max-w-2xl mx-auto p-4 space-y-4 pb-20">
       <!-- Encabezado con acción rápida -->
       <div class="flex items-center justify-between border-b pb-3 border-gray-200">

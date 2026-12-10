@@ -15,22 +15,22 @@
     "test": "ng test"
   },
   "dependencies": {
-    "@angular/animations": "^18.2.13",
-    "@angular/common": "^18.2.13",
-    "@angular/compiler": "^18.2.13",
-    "@angular/core": "^18.2.13",
-    "@angular/forms": "^18.2.13",
-    "@angular/platform-browser": "^18.2.13",
-    "@angular/platform-browser-dynamic": "^18.2.13",
-    "@angular/router": "^18.2.13",
+    "@angular/animations": "^19.2.25",
+    "@angular/common": "^19.2.25",
+    "@angular/compiler": "^19.2.25",
+    "@angular/core": "^19.2.25",
+    "@angular/forms": "^19.2.25",
+    "@angular/platform-browser": "^19.2.25",
+    "@angular/platform-browser-dynamic": "^19.2.25",
+    "@angular/router": "^19.2.25",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0",
-    "zone.js": "~0.14.10"
+    "zone.js": "~0.15.1"
   },
   "devDependencies": {
-    "@angular-devkit/build-angular": "^18.2.13",
-    "@angular/cli": "^18.2.13",
-    "@angular/compiler-cli": "^18.2.13",
+    "@angular-devkit/build-angular": "^19.2.27",
+    "@angular/cli": "^19.2.27",
+    "@angular/compiler-cli": "^19.2.25",
     "@types/jest": "^29.5.14",
     "jest": "^29.7.0",
     "jest-environment-jsdom": "^29.7.0",
@@ -38,16 +38,11 @@
   },
   "overrides": {
     "@angular-devkit/build-angular": {
-      "piscina@4.6.1": "4.9.4",
-      "picomatch@4.0.2": "4.0.4",
-      "postcss@8.4.41": "8.5.23"
+      "piscina@4.8.0": "4.9.4",
+      "postcss@8.5.12": "8.5.23"
     },
-    "@angular/build@18.2.21": {
-      "piscina@4.6.1": "4.9.4",
-      "picomatch@4.0.2": "4.0.4"
-    },
-    "@angular-devkit/core@18.2.21": {
-      "picomatch@4.0.2": "4.0.4"
+    "@angular/build@19.2.27": {
+      "piscina@4.8.0": "4.9.4"
     }
   }
 }

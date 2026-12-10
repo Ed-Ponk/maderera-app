@@ -9,10 +9,9 @@ import {
 } from '../components/variant-picker-modal.component';
 
 @Component({
-  selector: 'app-transfer-create-page',
-  standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, TransferVariantPickerModalComponent],
-  template: `
+    selector: 'app-transfer-create-page',
+    imports: [CommonModule, FormsModule, RouterModule, TransferVariantPickerModalComponent],
+    template: `
     <div class="max-w-2xl mx-auto p-4 space-y-4 pb-24">
       <!-- Encabezado con retroceso -->
       <div class="flex items-center space-x-2 border-b pb-3 border-gray-200">

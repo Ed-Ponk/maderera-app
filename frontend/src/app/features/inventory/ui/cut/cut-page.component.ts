@@ -11,16 +11,15 @@ import {
 import { QuickVariantModalComponent } from './quick-variant-modal.component';
 
 @Component({
-  selector: 'app-cut-page',
-  standalone: true,
-  imports: [
-    CommonModule,
-    FormsModule,
-    RouterModule,
-    VariantPickerModalComponent,
-    QuickVariantModalComponent
-  ],
-  template: `
+    selector: 'app-cut-page',
+    imports: [
+        CommonModule,
+        FormsModule,
+        RouterModule,
+        VariantPickerModalComponent,
+        QuickVariantModalComponent
+    ],
+    template: `
     <div class="max-w-2xl mx-auto p-4 space-y-4 pb-28">
       <!-- Encabezado con retroceso -->
       <div class="flex items-center space-x-2 border-b pb-3 border-gray-200">
