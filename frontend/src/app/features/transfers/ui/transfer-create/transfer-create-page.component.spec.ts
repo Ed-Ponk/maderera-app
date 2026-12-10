@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
@@ -12,17 +13,17 @@ describe('TransferCreatePageComponent', () => {
   let component: TransferCreatePageComponent;
   let fixture: ComponentFixture<TransferCreatePageComponent>;
   let authStore: AuthStore;
-  let transfersServiceMock: jest.Mocked<Partial<TransfersService>>;
-  let catalogServiceMock: jest.Mocked<Partial<CatalogService>>;
+  let transfersServiceMock: Mocked<Partial<TransfersService>>;
+  let catalogServiceMock: Mocked<Partial<CatalogService>>;
 
   beforeEach(() => {
     transfersServiceMock = {
-      dispatchTransfer: jest.fn().mockReturnValue(of({}))
+      dispatchTransfer: vi.fn().mockReturnValue(of({}))
     };
 
     catalogServiceMock = {
-      listProductTypes: jest.fn().mockReturnValue(of([])),
-      listVariants: jest.fn().mockReturnValue(of([]))
+      listProductTypes: vi.fn().mockReturnValue(of([])),
+      listVariants: vi.fn().mockReturnValue(of([]))
     };
 
     TestBed.configureTestingModule({

@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
 import { StockStore } from './stock.store';
@@ -7,7 +8,7 @@ import { StockBalanceItem } from '../data-access/inventory.models';
 
 describe('StockStore', () => {
   let store: StockStore;
-  let inventoryServiceMock: jest.Mocked<Partial<InventoryService>>;
+  let inventoryServiceMock: Mocked<Partial<InventoryService>>;
   let authStore: AuthStore;
 
   const mockStock: StockBalanceItem[] = [
@@ -31,8 +32,8 @@ describe('StockStore', () => {
 
   beforeEach(() => {
     inventoryServiceMock = {
-      getStock: jest.fn().mockReturnValue(of(mockStock)),
-      getConsolidatedStock: jest.fn().mockReturnValue(of([]))
+      getStock: vi.fn().mockReturnValue(of(mockStock)),
+      getConsolidatedStock: vi.fn().mockReturnValue(of([]))
     };
 
     TestBed.configureTestingModule({
@@ -79,7 +80,7 @@ describe('StockStore', () => {
   });
 
   it('maneja errores del backend al cargar stock', () => {
-    inventoryServiceMock.getStock = jest.fn().mockReturnValue(
+    inventoryServiceMock.getStock = vi.fn().mockReturnValue(
       throwError(() => ({ error: { error: { message: 'Fallo de conexión' } } }))
     );
 

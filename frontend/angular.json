@@ -14,7 +14,7 @@
       "prefix": "app",
       "architect": {
         "build": {
-          "builder": "@angular-devkit/build-angular:application",
+          "builder": "@angular/build:application",
           "options": {
             "outputPath": "dist/browser",
             "index": "src/index.html",
@@ -54,6 +54,13 @@
               "optimization": false,
               "extractLicenses": false,
               "sourceMap": true
+            },
+            "vitest": {
+              "optimization": false,
+              "sourceMap": true,
+              "polyfills": [
+                "zone.js"
+              ]
             }
           },
           "defaultConfiguration": "production"
@@ -71,13 +78,23 @@
           "defaultConfiguration": "development"
         },
         "test": {
-          "builder": "@angular-devkit/build-angular:jest",
+          "builder": "@angular/build:unit-test",
           "options": {
+            "buildTarget": "maderera-frontend:build:vitest",
+            "runner": "vitest",
             "tsConfig": "tsconfig.spec.json",
-            "polyfills": [
-              "zone.js",
-              "zone.js/testing"
-            ]
+            "setupFiles": [
+              "src/vitest-zone.ts"
+            ],
+            "coverageInclude": [
+              "src/**/*.ts"
+            ],
+            "coverageExclude": [
+              "src/**/*.spec.ts",
+              "src/**/*.d.ts",
+              "src/vitest-zone.ts"
+            ],
+            "runnerConfig": "vitest.config.mjs"
           }
         }
       }

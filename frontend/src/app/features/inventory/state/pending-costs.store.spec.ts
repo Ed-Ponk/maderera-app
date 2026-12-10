@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
 import { PendingCostsStore } from './pending-costs.store';
@@ -8,8 +9,8 @@ import { PendingCostItem } from '../data-access/inventory.models';
 
 describe('PendingCostsStore', () => {
   let store: PendingCostsStore;
-  let inventoryServiceMock: jest.Mocked<Partial<InventoryService>>;
-  let idempotencyServiceMock: jest.Mocked<Partial<IdempotencyService>>;
+  let inventoryServiceMock: Mocked<Partial<InventoryService>>;
+  let idempotencyServiceMock: Mocked<Partial<IdempotencyService>>;
   let authStore: AuthStore;
 
   const mockItem: PendingCostItem = {
@@ -28,12 +29,12 @@ describe('PendingCostsStore', () => {
 
   beforeEach(() => {
     idempotencyServiceMock = {
-      generateKey: jest.fn().mockReturnValue('cost-idemp-1')
+      generateKey: vi.fn().mockReturnValue('cost-idemp-1')
     };
 
     inventoryServiceMock = {
-      getPendingCosts: jest.fn().mockReturnValue(of({ items: [mockItem], next_cursor: 10 })),
-      completeLineCost: jest.fn().mockReturnValue(of({ line_id: 'l-1', unit_cost: '15.5000', created_at: '' }))
+      getPendingCosts: vi.fn().mockReturnValue(of({ items: [mockItem], next_cursor: 10 })),
+      completeLineCost: vi.fn().mockReturnValue(of({ line_id: 'l-1', unit_cost: '15.5000', created_at: '' }))
     };
 
     TestBed.configureTestingModule({
@@ -68,7 +69,7 @@ describe('PendingCostsStore', () => {
   });
 
   it('si el costo ya fue completado (409), refresca la bandeja', () => {
-    inventoryServiceMock.completeLineCost = jest.fn().mockReturnValue(
+    inventoryServiceMock.completeLineCost = vi.fn().mockReturnValue(
       throwError(() => ({ error: { error: { code: 'cost_already_completed' } } }))
     );
 

@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { AdjustmentStore } from './adjustment.store';
@@ -7,17 +8,17 @@ import { AuthStore } from '../../../core/state/auth.store';
 
 describe('AdjustmentStore', () => {
   let store: AdjustmentStore;
-  let inventoryServiceMock: jest.Mocked<Partial<InventoryService>>;
-  let idempotencyServiceMock: jest.Mocked<Partial<IdempotencyService>>;
+  let inventoryServiceMock: Mocked<Partial<InventoryService>>;
+  let idempotencyServiceMock: Mocked<Partial<IdempotencyService>>;
   let authStore: AuthStore;
 
   beforeEach(() => {
     idempotencyServiceMock = {
-      generateKey: jest.fn().mockReturnValue('adj-idemp-key')
+      generateKey: vi.fn().mockReturnValue('adj-idemp-key')
     };
 
     inventoryServiceMock = {
-      registerAdjustment: jest.fn().mockReturnValue(of({ document_id: 'doc-adj', warehouse_id: 'wh-1', status: 'completed', created_at: '' }))
+      registerAdjustment: vi.fn().mockReturnValue(of({ document_id: 'doc-adj', warehouse_id: 'wh-1', status: 'completed', created_at: '' }))
     };
 
     TestBed.configureTestingModule({

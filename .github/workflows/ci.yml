@@ -41,8 +41,11 @@ jobs:
           govulncheck ./...
 
   frontend-ci:
-    name: Frontend CI (Angular & Security)
+    name: Frontend CI (Angular)
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
     steps:
       - uses: actions/checkout@v4
 
@@ -51,35 +54,53 @@ jobs:
         with:
           node-version-file: '.nvmrc'
 
-      - name: Instalar dependencias npm
+      - name: Instalar npm y dependencias
         run: |
-          cd frontend
-          npm ci
+          npm install --global "$(node -p 'require("./package.json").packageManager')"
+          npm ci --engine-strict --strict-peer-deps
 
-      - name: Auditoría de Dependencias (npm audit)
+      - name: Validar fronteras y tipos
         run: |
-          cd frontend
-          npm audit --audit-level=high
-
-      - name: Validar Fronteras de Arquitectura Frontend
-        run: |
-          cd frontend
           npm run lint:boundaries
+          npm exec -- tsc --noEmit -p tsconfig.spec.json
 
-      - name: Ejecutar pruebas de Angular con Jest
-        run: node scripts/test-ci.mjs
-        working-directory: frontend
+      - name: Verificar el control de integridad
+        run: npm run test:integrity
 
-      - name: Conservar resultados de Jest
+      - name: Comparar Vitest con la referencia Jest
+        run: npm test -- --compare-jest
+
+      - name: Conservar resultados de pruebas
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: angular-jest-results
+          name: angular-test-results
           path: |
-            frontend/dist/jest-ci/run-*/expected.json
-            frontend/dist/jest-ci/run-*/results.json
+            frontend/dist/vitest-ci/**/expected.json
+            frontend/dist/vitest-ci/**/results.json
+            frontend/dist/vitest-ci/**/coverage-summary.json
 
-      - name: Compilar Frontend en Producción
+      - name: Compilar frontend en producción
+        run: npm run build -- --configuration production
+
+  frontend-audit:
+    name: Frontend CI (npm audit)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+
+      - name: Instalar npm y dependencias
         run: |
-          cd frontend
-          npm run build -- --configuration production
+          npm install --global "$(node -p 'require("./package.json").packageManager')"
+          npm ci --engine-strict --strict-peer-deps
+
+      - name: Auditoría de dependencias
+        run: npm audit --audit-level=high

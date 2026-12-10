@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
 import { EntryStore } from './entry.store';
@@ -8,8 +9,8 @@ import { MovementResponse } from '../data-access/inventory.models';
 
 describe('EntryStore', () => {
   let store: EntryStore;
-  let inventoryServiceMock: jest.Mocked<Partial<InventoryService>>;
-  let idempotencyServiceMock: jest.Mocked<Partial<IdempotencyService>>;
+  let inventoryServiceMock: Mocked<Partial<InventoryService>>;
+  let idempotencyServiceMock: Mocked<Partial<IdempotencyService>>;
   let authStore: AuthStore;
 
   let keyCounter = 1;
@@ -17,11 +18,11 @@ describe('EntryStore', () => {
   beforeEach(() => {
     keyCounter = 1;
     idempotencyServiceMock = {
-      generateKey: jest.fn().mockImplementation(() => `key-${keyCounter++}`)
+      generateKey: vi.fn().mockImplementation(() => `key-${keyCounter++}`)
     };
 
     inventoryServiceMock = {
-      registerIngress: jest.fn().mockReturnValue(
+      registerIngress: vi.fn().mockReturnValue(
         of({
           document_id: 'doc-123',
           warehouse_id: 'wh-1',
@@ -99,7 +100,7 @@ describe('EntryStore', () => {
   });
 
   it('conserva la misma clave de idempotencia en reintento y renueva tras edición después de error', () => {
-    inventoryServiceMock.registerIngress = jest.fn().mockReturnValue(
+    inventoryServiceMock.registerIngress = vi.fn().mockReturnValue(
       throwError(() => ({ error: { error: { code: 'network_timeout', message: 'Timeout' } } }))
     );
 

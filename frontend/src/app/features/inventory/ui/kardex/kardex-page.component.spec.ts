@@ -1,3 +1,4 @@
+import type { Mock } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
@@ -11,11 +12,11 @@ describe('KardexPageComponent', () => {
   let component: KardexPageComponent;
   let fixture: ComponentFixture<KardexPageComponent>;
   let authStore: AuthStore;
-  let inventoryServiceMock: { getKardex: jest.Mock; registerReversal: jest.Mock };
+  let inventoryServiceMock: { getKardex: Mock; registerReversal: Mock };
 
   beforeEach(() => {
     inventoryServiceMock = {
-      getKardex: jest.fn().mockReturnValue(of([
+      getKardex: vi.fn().mockReturnValue(of([
         {
           seq: 1,
           document_id: 'doc-100',
@@ -37,7 +38,7 @@ describe('KardexPageComponent', () => {
           created_at: '2026-03-20T11:00:00Z'
         }
       ])),
-      registerReversal: jest.fn().mockReturnValue(of({
+      registerReversal: vi.fn().mockReturnValue(of({
         document_id: 'rev-200',
         warehouse_id: 'wh-1',
         status: 'completed',
@@ -46,8 +47,8 @@ describe('KardexPageComponent', () => {
     };
 
     const catalogServiceMock = {
-      listProductTypes: jest.fn().mockReturnValue(of([])),
-      listVariants: jest.fn().mockReturnValue(of([]))
+      listProductTypes: vi.fn().mockReturnValue(of([])),
+      listVariants: vi.fn().mockReturnValue(of([]))
     };
 
     TestBed.configureTestingModule({

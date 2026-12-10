@@ -1,3 +1,4 @@
+import type { Mock } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
@@ -10,11 +11,11 @@ describe('OpeningPendingCostsPageComponent', () => {
   let component: OpeningPendingCostsPageComponent;
   let fixture: ComponentFixture<OpeningPendingCostsPageComponent>;
   let authStore: AuthStore;
-  let inventoryServiceMock: { getOpeningPendingCosts: jest.Mock; completeLineCost: jest.Mock };
+  let inventoryServiceMock: { getOpeningPendingCosts: Mock; completeLineCost: Mock };
 
   beforeEach(() => {
     inventoryServiceMock = {
-      getOpeningPendingCosts: jest.fn().mockReturnValue(of({
+      getOpeningPendingCosts: vi.fn().mockReturnValue(of({
         items: [
           {
             seq: 1,
@@ -31,7 +32,7 @@ describe('OpeningPendingCostsPageComponent', () => {
         ],
         next_cursor: null
       })),
-      completeLineCost: jest.fn().mockReturnValue(of({
+      completeLineCost: vi.fn().mockReturnValue(of({
         line_id: 'open-line-1',
         unit_cost: '16.0000',
         created_at: '2026-11-20T11:00:00Z'

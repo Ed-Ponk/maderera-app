@@ -1,3 +1,4 @@
+import type { Mock } from 'vitest';
 import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
@@ -12,8 +13,8 @@ describe('authInterceptor con la cadena real de interceptores', () => {
   let http: HttpClient;
   let httpMock: HttpTestingController;
   let store: AuthStore;
-  let broadcastMock: { onEvent: jest.Mock; notifyLogout: jest.Mock; notifySessionRevoked: jest.Mock };
-  let routerMock: { navigate: jest.Mock };
+  let broadcastMock: { onEvent: Mock; notifyLogout: Mock; notifySessionRevoked: Mock };
+  let routerMock: { navigate: Mock };
 
   const unauthorized = () => ({
     error: { code: 'unauthorized', message: 'Token expirado' }
@@ -33,11 +34,11 @@ describe('authInterceptor con la cadena real de interceptores', () => {
 
   beforeEach(() => {
     broadcastMock = {
-      onEvent: jest.fn().mockReturnValue(NEVER),
-      notifyLogout: jest.fn(),
-      notifySessionRevoked: jest.fn()
+      onEvent: vi.fn().mockReturnValue(NEVER),
+      notifyLogout: vi.fn(),
+      notifySessionRevoked: vi.fn()
     };
-    routerMock = { navigate: jest.fn() };
+    routerMock = { navigate: vi.fn() };
 
     TestBed.configureTestingModule({
       providers: [

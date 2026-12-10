@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { Router } from '@angular/router';
@@ -9,10 +10,10 @@ import { SelectedVariantPayload } from '../ui/components/variant-picker-modal.co
 
 describe('CutStore', () => {
   let store: CutStore;
-  let inventoryServiceMock: jest.Mocked<Partial<InventoryService>>;
+  let inventoryServiceMock: Mocked<Partial<InventoryService>>;
   let authStore: AuthStore;
-  let idempotencyServiceMock: jest.Mocked<Partial<IdempotencyService>>;
-  let routerMock: jest.Mocked<Partial<Router>>;
+  let idempotencyServiceMock: Mocked<Partial<IdempotencyService>>;
+  let routerMock: Mocked<Partial<Router>>;
 
   const mockTablonMadre: SelectedVariantPayload = {
     id: 'var-madre-1',
@@ -66,7 +67,7 @@ describe('CutStore', () => {
 
   beforeEach(() => {
     inventoryServiceMock = {
-      getStock: jest.fn().mockReturnValue(of([
+      getStock: vi.fn().mockReturnValue(of([
         {
           variant_id: 'var-madre-1',
           warehouse_id: 'wh-paita',
@@ -80,7 +81,7 @@ describe('CutStore', () => {
           updated_at: '2026-11-20T00:00:00Z'
         }
       ])),
-      registerCut: jest.fn().mockReturnValue(of({
+      registerCut: vi.fn().mockReturnValue(of({
         cut_id: 'cut-123',
         document_number: 'CUT-0001',
         dispatched_stock: 1,
@@ -89,13 +90,13 @@ describe('CutStore', () => {
     };
 
     idempotencyServiceMock = {
-      generateKey: jest.fn().mockReturnValue('mock-uuid'),
-      getOrCreateKey: jest.fn().mockReturnValue('mock-idemp-key'),
-      renewKey: jest.fn().mockReturnValue('mock-renewed-key')
+      generateKey: vi.fn().mockReturnValue('mock-uuid'),
+      getOrCreateKey: vi.fn().mockReturnValue('mock-idemp-key'),
+      renewKey: vi.fn().mockReturnValue('mock-renewed-key')
     };
 
     routerMock = {
-      navigate: jest.fn()
+      navigate: vi.fn()
     };
 
     TestBed.configureTestingModule({

@@ -4,7 +4,7 @@
   "private": true,
   "engines": {
     "node": "^20.19.0 || ^22.12.0 || ^24.0.0",
-    "npm": ">=10.0.0"
+    "npm": "11.21.3"
   },
   "scripts": {
     "ng": "ng",
@@ -12,7 +12,8 @@
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
     "lint:boundaries": "node scripts/check-import-boundaries.mjs",
-    "test": "ng test"
+    "test": "node scripts/test-vitest.mjs",
+    "test:integrity": "node --test scripts/test-integrity.test.mjs"
   },
   "dependencies": {
     "@angular/animations": "^21.2.27",
@@ -25,15 +26,20 @@
     "@angular/router": "^21.2.27",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0",
-    "zone.js": "~0.15.1"
+    "zone.js": "0.16.3"
   },
   "devDependencies": {
+    "@angular/build": "21.2.32",
     "@angular-devkit/build-angular": "^21.2.32",
     "@angular/cli": "^21.2.32",
     "@angular/compiler-cli": "^21.2.27",
     "@types/jest": "^30.0.0",
+    "@vitest/coverage-v8": "4.1.12",
     "jest": "^30.5.2",
     "jest-environment-jsdom": "^30.5.2",
-    "typescript": "~5.9.3"
-  }
+    "jsdom": "27.4.0",
+    "typescript": "~5.9.3",
+    "vitest": "4.1.12"
+  },
+  "packageManager": "npm@11.21.3"
 }

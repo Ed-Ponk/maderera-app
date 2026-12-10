@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { CatalogStore } from './catalog.store';
@@ -6,7 +7,7 @@ import { ProductType, Variant } from '../models/catalog.models';
 
 describe('CatalogStore', () => {
   let store: CatalogStore;
-  let catalogServiceMock: jest.Mocked<Partial<CatalogService>>;
+  let catalogServiceMock: Mocked<Partial<CatalogService>>;
 
   const mockTypes: ProductType[] = [
     { id: 'tablon', name: 'Tablón', description: '', measure_profile: 'pie_tablar', price_unit: 'pie_tablar', is_active: true }
@@ -37,10 +38,10 @@ describe('CatalogStore', () => {
 
   beforeEach(() => {
     catalogServiceMock = {
-      listProductTypes: jest.fn().mockReturnValue(of(mockTypes)),
-      listAttributeDefinitions: jest.fn().mockReturnValue(of([])),
-      listProducts: jest.fn().mockReturnValue(of([])),
-      listVariants: jest.fn().mockReturnValue(of(mockVariants))
+      listProductTypes: vi.fn().mockReturnValue(of(mockTypes)),
+      listAttributeDefinitions: vi.fn().mockReturnValue(of([])),
+      listProducts: vi.fn().mockReturnValue(of([])),
+      listVariants: vi.fn().mockReturnValue(of(mockVariants))
     };
 
     TestBed.configureTestingModule({

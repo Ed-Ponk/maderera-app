@@ -1,3 +1,4 @@
+import type { Mock } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
@@ -11,11 +12,11 @@ describe('AdjustmentPageComponent', () => {
   let component: AdjustmentPageComponent;
   let fixture: ComponentFixture<AdjustmentPageComponent>;
   let authStore: AuthStore;
-  let inventoryServiceMock: { registerAdjustment: jest.Mock };
+  let inventoryServiceMock: { registerAdjustment: Mock };
 
   beforeEach(() => {
     inventoryServiceMock = {
-      registerAdjustment: jest.fn().mockReturnValue(of({
+      registerAdjustment: vi.fn().mockReturnValue(of({
         document_id: 'doc-adj-1',
         warehouse_id: 'wh-1',
         status: 'completed',
@@ -24,8 +25,8 @@ describe('AdjustmentPageComponent', () => {
     };
 
     const catalogServiceMock = {
-      listProductTypes: jest.fn().mockReturnValue(of([])),
-      listVariants: jest.fn().mockReturnValue(of([]))
+      listProductTypes: vi.fn().mockReturnValue(of([])),
+      listVariants: vi.fn().mockReturnValue(of([]))
     };
 
     TestBed.configureTestingModule({

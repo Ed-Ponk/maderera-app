@@ -1,3 +1,4 @@
+import type { Mock } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of, throwError } from 'rxjs';
@@ -8,11 +9,11 @@ import { PASSWORD_POLICY } from '../../core/constants/password-policy.constant';
 describe('ChangePasswordComponent - Política de Contraseña y Manejo de Errores con TestBed', () => {
   let component: ChangePasswordComponent;
   let fixture: ComponentFixture<ChangePasswordComponent>;
-  let authServiceMock: { changePassword: jest.Mock };
+  let authServiceMock: { changePassword: Mock };
 
   beforeEach(async () => {
     authServiceMock = {
-      changePassword: jest.fn().mockReturnValue(of({
+      changePassword: vi.fn().mockReturnValue(of({
         access_token: 'new-jwt-token',
         user: {
           id: 'u1',

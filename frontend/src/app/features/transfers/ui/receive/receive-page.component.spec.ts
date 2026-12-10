@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, ActivatedRoute } from '@angular/router';
 import { of } from 'rxjs';
@@ -11,11 +12,11 @@ describe('ReceivePageComponent', () => {
   let component: ReceivePageComponent;
   let fixture: ComponentFixture<ReceivePageComponent>;
   let authStore: AuthStore;
-  let transfersServiceMock: jest.Mocked<Partial<TransfersService>>;
+  let transfersServiceMock: Mocked<Partial<TransfersService>>;
 
   beforeEach(() => {
     transfersServiceMock = {
-      getTransfer: jest.fn().mockReturnValue(of({
+      getTransfer: vi.fn().mockReturnValue(of({
         id: 'trf-1',
         dispatch_document_id: 'doc-1',
         origin_warehouse_id: 'wh-paita',
@@ -34,7 +35,7 @@ describe('ReceivePageComponent', () => {
           }
         ]
       })),
-      receiveTransfer: jest.fn().mockReturnValue(of({}))
+      receiveTransfer: vi.fn().mockReturnValue(of({}))
     };
 
     TestBed.configureTestingModule({

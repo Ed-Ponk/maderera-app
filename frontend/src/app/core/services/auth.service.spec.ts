@@ -1,3 +1,4 @@
+import type { Mock } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -11,10 +12,10 @@ describe('AuthService', () => {
   let service: AuthService;
   let store: AuthStore;
   let httpMock: HttpTestingController;
-  let routerMock: { navigate: jest.Mock };
+  let routerMock: { navigate: Mock };
 
   beforeEach(() => {
-    routerMock = { navigate: jest.fn() };
+    routerMock = { navigate: vi.fn() };
 
     TestBed.configureTestingModule({
       providers: [
@@ -27,8 +28,8 @@ describe('AuthService', () => {
           provide: AuthBroadcastService,
           useValue: {
             onEvent: () => NEVER,
-            notifyLogout: jest.fn(),
-            notifySessionRevoked: jest.fn()
+            notifyLogout: vi.fn(),
+            notifySessionRevoked: vi.fn()
           }
         }
       ]

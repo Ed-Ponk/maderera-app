@@ -15,7 +15,11 @@ const { buildApplicationInternal, ResultKind } = require('@angular/build/private
 async function run() {
   const reportRoot = path.join(root, 'dist', 'jest-ci');
   await mkdir(reportRoot, { recursive: true });
-  const runDir = await mkdtemp(path.join(reportRoot, 'run-'));
+  const requestedDir = process.env.JEST_CI_REPORT_DIR;
+  const runDir = requestedDir ? path.resolve(requestedDir) : await mkdtemp(path.join(reportRoot, 'run-'));
+  if (requestedDir) {
+    await mkdir(runDir);
+  }
   const report = path.join(runDir, 'results.json');
   const manifest = path.join(runDir, 'expected.json');
   console.log(`Jest artifacts: ${runDir}`);
@@ -41,10 +45,11 @@ async function run() {
     entryPoints: new Set([
       ...sources.map((source) => `./${source}`),
       path.join(angularJest, 'jest-global.mjs'),
+      path.join(root, 'scripts/jest-reference-globals.mjs'),
       path.join(angularJest, 'init-test-bed.mjs'),
     ]),
     tsConfig: testOptions.tsConfig,
-    polyfills: testOptions.polyfills,
+    polyfills: ['zone.js', 'zone.js/testing'],
     outputPath: runDir,
     aot: false,
     index: false,
@@ -82,7 +87,7 @@ async function run() {
     '--config', path.join(angularJest, 'jest.config.mjs'),
     '--ci', '--runInBand', '--no-cache', '--rootDir', runDir,
     '--testEnvironment', 'jsdom', '--testMatch', '<rootDir>/**/*.spec.mjs',
-    '--setupFilesAfterEnv', '<rootDir>/jest-global.mjs', '<rootDir>/polyfills.mjs', '<rootDir>/init-test-bed.mjs',
+    '--setupFilesAfterEnv', '<rootDir>/jest-global.mjs', '<rootDir>/jest-reference-globals.mjs', '<rootDir>/polyfills.mjs', '<rootDir>/init-test-bed.mjs',
     '--json', '--outputFile', report,
   ], { cwd: root, stdio: 'inherit' });
   if (child.error) throw child.error;

@@ -1,3 +1,4 @@
+import type { Mock } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { passwordChangeGuard } from './password-change.guard';
@@ -5,10 +6,10 @@ import { AuthStore } from '../state/auth.store';
 
 describe('passwordChangeGuard', () => {
   let store: AuthStore;
-  let routerMock: { navigate: jest.Mock };
+  let routerMock: { navigate: Mock };
 
   beforeEach(() => {
-    routerMock = { navigate: jest.fn() };
+    routerMock = { navigate: vi.fn() };
     TestBed.configureTestingModule({
       providers: [AuthStore, { provide: Router, useValue: routerMock }]
     });
