@@ -2,16 +2,15 @@ import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compareCases, readCases } from './test-integrity.mjs';
+import { readCases } from './test-integrity.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const reportRoot = path.join(root, 'dist/vitest-ci');
 const relativePath = filename => path.relative(root, filename).split(path.sep).join('/');
-const compareJest = process.argv[2] === '--compare-jest';
 
 async function run() {
-  if (process.argv.length !== (compareJest ? 3 : 2)) {
-    throw new Error('Only --compare-jest is accepted. CI always runs the full suite.');
+  if (process.argv.length !== 2) {
+    throw new Error('This runner accepts no arguments. CI always runs the full suite.');
   }
   const expected = (await readdir(path.join(root, 'src'), { recursive: true }))
     .filter(filename => filename.endsWith('.spec.ts'))
@@ -30,18 +29,7 @@ async function run() {
     `--output-file=${filename}`, '--coverage', '--coverage-reporters=json-summary',
   ], { VITEST_COVERAGE_DIR: path.join(runDir, 'coverage') });
   const vitest = await readCases(filename, { expected, suitePath: relativePath, startedAt });
-
-  if (compareJest) {
-    const jestDir = path.join(runDir, 'jest');
-    const sourcesByBundle = new Map(expected.map(source => [path.basename(source, '.ts') + '.mjs', source]));
-    const jestStartedAt = Date.now();
-    runNode(['scripts/test-ci.mjs'], { JEST_CI_REPORT_DIR: jestDir });
-    const jest = await readCases(path.join(jestDir, 'results.json'), {
-      expected, suitePath: filename => sourcesByBundle.get(path.basename(filename)), startedAt: jestStartedAt,
-    });
-    compareCases(vitest, jest);
-  }
-  console.log(`${expected.length} spec files, ${vitest.length} passed tests${compareJest ? ' with matching Jest cases' : ''}.`);
+  console.log(`${expected.length} spec files, ${vitest.length} passed tests.`);
 }
 
 function runNode(args, env = {}) {

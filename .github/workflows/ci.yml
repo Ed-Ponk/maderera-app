@@ -67,8 +67,8 @@ jobs:
       - name: Verificar el control de integridad
         run: npm run test:integrity
 
-      - name: Comparar Vitest con la referencia Jest
-        run: npm test -- --compare-jest
+      - name: Ejecutar suite Vitest e integridad de casos
+        run: npm test
 
       - name: Conservar resultados de pruebas
         if: ${{ !cancelled() }}

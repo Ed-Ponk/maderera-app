@@ -29,14 +29,11 @@
     "zone.js": "0.16.3"
   },
   "devDependencies": {
-    "@angular/build": "21.2.32",
     "@angular-devkit/build-angular": "^21.2.32",
+    "@angular/build": "21.2.32",
     "@angular/cli": "^21.2.32",
     "@angular/compiler-cli": "^21.2.27",
-    "@types/jest": "^30.0.0",
     "@vitest/coverage-v8": "4.1.12",
-    "jest": "^30.5.2",
-    "jest-environment-jsdom": "^30.5.2",
     "jsdom": "27.4.0",
     "typescript": "~5.9.3",
     "vitest": "4.1.12"
