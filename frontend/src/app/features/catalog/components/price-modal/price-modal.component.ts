@@ -6,10 +6,9 @@ import { Warehouse } from '../../../../core/models/warehouse.models';
 import { CatalogService } from '../../../../core/services/catalog.service';
 
 @Component({
-  selector: 'app-price-modal',
-  standalone: true,
-  imports: [CommonModule, ReactiveFormsModule],
-  template: `
+    selector: 'app-price-modal',
+    imports: [CommonModule, ReactiveFormsModule],
+    template: `
     <div class="modal-overlay" (click)="onOverlayClick($event)">
       <div class="modal-card">
         <!-- Header -->
@@ -70,7 +69,7 @@ import { CatalogService } from '../../../../core/services/catalog.service';
       </div>
     </div>
   `,
-  styles: [`
+    styles: [`
     .modal-overlay {
       position: fixed;
       inset: 0;

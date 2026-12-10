@@ -14,8 +14,8 @@ describe('AuthBroadcastService', () => {
   it('notifyLogout emite exclusivamente tipo LOGOUT sin transportar tokens', () => {
     const sentMessages: any[] = [];
     const mockChannel = {
-      postMessage: jest.fn((msg: any) => sentMessages.push(msg)),
-      close: jest.fn()
+      postMessage: vi.fn((msg: any) => sentMessages.push(msg)),
+      close: vi.fn()
     };
     (service as any).channel = mockChannel;
 
@@ -30,8 +30,8 @@ describe('AuthBroadcastService', () => {
   it('notifySessionRevoked emite SESSION_REVOKED sin datos sensibles', () => {
     const sentMessages: any[] = [];
     const mockChannel = {
-      postMessage: jest.fn((msg: any) => sentMessages.push(msg)),
-      close: jest.fn()
+      postMessage: vi.fn((msg: any) => sentMessages.push(msg)),
+      close: vi.fn()
     };
     (service as any).channel = mockChannel;
 

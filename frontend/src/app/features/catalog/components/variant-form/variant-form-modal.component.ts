@@ -5,10 +5,9 @@ import { AttributeDefinition, Product, Variant } from '../../../../core/models/c
 import { CatalogService } from '../../../../core/services/catalog.service';
 
 @Component({
-  selector: 'app-variant-form-modal',
-  standalone: true,
-  imports: [CommonModule, ReactiveFormsModule],
-  template: `
+    selector: 'app-variant-form-modal',
+    imports: [CommonModule, ReactiveFormsModule],
+    template: `
     <div class="modal-overlay" (click)="onOverlayClick($event)">
       <div class="modal-card">
         <!-- Header -->
@@ -99,7 +98,7 @@ import { CatalogService } from '../../../../core/services/catalog.service';
       </div>
     </div>
   `,
-  styles: [`
+    styles: [`
     .modal-overlay {
       position: fixed;
       inset: 0;

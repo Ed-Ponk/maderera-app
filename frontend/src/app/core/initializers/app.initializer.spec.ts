@@ -1,3 +1,4 @@
+import type { Mock } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
 import { initializeApp } from './app.initializer';
@@ -8,8 +9,8 @@ import { Warehouse } from '../models/warehouse.models';
 describe('initializeApp (Restauración de sesión al recargar)', () => {
   let store: AuthStore;
   let authServiceMock: {
-    refreshToken: jest.Mock;
-    loadMyWarehouses: jest.Mock;
+    refreshToken: Mock;
+    loadMyWarehouses: Mock;
   };
 
   const mockWarehouses: Warehouse[] = [
@@ -19,8 +20,8 @@ describe('initializeApp (Restauración de sesión al recargar)', () => {
 
   beforeEach(() => {
     authServiceMock = {
-      refreshToken: jest.fn(),
-      loadMyWarehouses: jest.fn()
+      refreshToken: vi.fn(),
+      loadMyWarehouses: vi.fn()
     };
 
     TestBed.configureTestingModule({

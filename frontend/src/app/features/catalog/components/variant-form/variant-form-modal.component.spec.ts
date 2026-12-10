@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { VariantFormModalComponent } from './variant-form-modal.component';
@@ -7,7 +8,7 @@ import { AttributeDefinition, Product, Variant } from '../../../../core/models/c
 describe('VariantFormModalComponent', () => {
   let component: VariantFormModalComponent;
   let fixture: ComponentFixture<VariantFormModalComponent>;
-  let catalogServiceMock: jest.Mocked<Partial<CatalogService>>;
+  let catalogServiceMock: Mocked<Partial<CatalogService>>;
 
   const mockProducts: Product[] = [
     { id: 'prod-1', product_type_id: 'tablon', code: 'PROD-TABLON', name: 'Madera Aserrada Tablería', description: '', is_active: true }
@@ -21,8 +22,8 @@ describe('VariantFormModalComponent', () => {
 
   beforeEach(() => {
     catalogServiceMock = {
-      createVariant: jest.fn().mockReturnValue(of({ id: 'new-var-1' } as Variant)),
-      updateVariant: jest.fn().mockReturnValue(of({ id: 'edit-var-1' } as Variant))
+      createVariant: vi.fn().mockReturnValue(of({ id: 'new-var-1' } as Variant)),
+      updateVariant: vi.fn().mockReturnValue(of({ id: 'edit-var-1' } as Variant))
     };
 
     TestBed.configureTestingModule({
@@ -62,7 +63,7 @@ describe('VariantFormModalComponent', () => {
   });
 
   it('envía datos a createVariant y emite evento saved', () => {
-    const savedSpy = jest.spyOn(component.saved, 'emit');
+    const savedSpy = vi.spyOn(component.saved, 'emit');
 
     component.form.patchValue({
       product_id: 'prod-1',

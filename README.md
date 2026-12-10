@@ -10,7 +10,7 @@ Diseñado bajo el modelo de monolito modular en Go y aplicación web móvil (PWA
 Asegúrate de contar con las siguientes herramientas instaladas en tu computadora:
 
 - **Docker y Docker Compose v2:** Para los contenedores de desarrollo y pruebas.
-- **Go 1.23+:** (Versión fijada en `.go-version: 1.23.3`).
+- **Go 1.26+:** (Versión fijada en `.go-version: 1.26.11`).
 - **Node.js 20+ / 22+ y npm 10+:** (Versión fijada en `.nvmrc: 20.18.0`).
 - **Make:** Para la ejecución automatizada de tareas.
 
@@ -207,7 +207,7 @@ Las pruebas de integración levantan automáticamente una instancia efímera y l
 ├── deploy/           # Configuraciones Docker Compose (dev y prod) y scripts postgres
 ├── docs/             # Especificaciones técnicas completas de la Fase 0
 ├── Makefile          # Automatización de tareas de desarrollo
-├── .go-version       # Fijación de versión de Go (1.23.3)
+├── .go-version       # Fijación de versión de Go (1.26.11)
 ├── .nvmrc            # Fijación de versión de Node.js (20.18.0)
 └── .env.example      # Plantilla documentada de variables de entorno
 ```

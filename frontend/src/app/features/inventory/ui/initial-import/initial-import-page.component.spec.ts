@@ -1,3 +1,4 @@
+import type { Mock } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
@@ -12,9 +13,9 @@ describe('InitialImportPageComponent', () => {
   let fixture: ComponentFixture<InitialImportPageComponent>;
   let authStore: AuthStore;
   let importsServiceMock: {
-    downloadTemplate: jest.Mock;
-    uploadBatch: jest.Mock;
-    confirmBatch: jest.Mock;
+    downloadTemplate: Mock;
+    uploadBatch: Mock;
+    confirmBatch: Mock;
   };
 
   const mockValidationSuccess: ValidateImportResult = {
@@ -37,9 +38,9 @@ describe('InitialImportPageComponent', () => {
 
   beforeEach(() => {
     importsServiceMock = {
-      downloadTemplate: jest.fn().mockReturnValue(of(new Blob(['bytes']))),
-      uploadBatch: jest.fn().mockReturnValue(of({ data: mockValidationSuccess })),
-      confirmBatch: jest.fn().mockReturnValue(of({
+      downloadTemplate: vi.fn().mockReturnValue(of(new Blob(['bytes']))),
+      uploadBatch: vi.fn().mockReturnValue(of({ data: mockValidationSuccess })),
+      confirmBatch: vi.fn().mockReturnValue(of({
         data: {
           batch_id: 'b-1',
           document_id: 'doc-1',

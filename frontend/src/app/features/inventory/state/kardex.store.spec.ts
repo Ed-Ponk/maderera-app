@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { KardexStore } from './kardex.store';
@@ -8,8 +9,8 @@ import { KardexEntry } from '../data-access/inventory.models';
 
 describe('KardexStore', () => {
   let store: KardexStore;
-  let inventoryServiceMock: jest.Mocked<Partial<InventoryService>>;
-  let idempotencyServiceMock: jest.Mocked<Partial<IdempotencyService>>;
+  let inventoryServiceMock: Mocked<Partial<InventoryService>>;
+  let idempotencyServiceMock: Mocked<Partial<IdempotencyService>>;
   let authStore: AuthStore;
 
   const mockEntries: KardexEntry[] = [
@@ -39,12 +40,12 @@ describe('KardexStore', () => {
 
   beforeEach(() => {
     idempotencyServiceMock = {
-      generateKey: jest.fn().mockReturnValue('rev-idemp-1')
+      generateKey: vi.fn().mockReturnValue('rev-idemp-1')
     };
 
     inventoryServiceMock = {
-      getKardex: jest.fn().mockReturnValue(of(mockEntries)),
-      registerReversal: jest.fn().mockReturnValue(of({ document_id: 'doc-rev', warehouse_id: 'wh-1', status: 'completed', created_at: '' }))
+      getKardex: vi.fn().mockReturnValue(of(mockEntries)),
+      registerReversal: vi.fn().mockReturnValue(of({ document_id: 'doc-rev', warehouse_id: 'wh-1', status: 'completed', created_at: '' }))
     };
 
     TestBed.configureTestingModule({

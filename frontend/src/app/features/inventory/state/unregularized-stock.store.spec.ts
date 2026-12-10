@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { UnregularizedStockStore } from './unregularized-stock.store';
@@ -7,7 +8,7 @@ import { UnregularizedStockItem } from '../data-access/inventory.models';
 
 describe('UnregularizedStockStore', () => {
   let store: UnregularizedStockStore;
-  let inventoryServiceMock: jest.Mocked<Partial<InventoryService>>;
+  let inventoryServiceMock: Mocked<Partial<InventoryService>>;
   let authStore: AuthStore;
 
   const mockItem: UnregularizedStockItem = {
@@ -21,7 +22,7 @@ describe('UnregularizedStockStore', () => {
 
   beforeEach(() => {
     inventoryServiceMock = {
-      getUnregularizedStock: jest.fn().mockReturnValue(of({ items: [mockItem] }))
+      getUnregularizedStock: vi.fn().mockReturnValue(of({ items: [mockItem] }))
     };
 
     TestBed.configureTestingModule({

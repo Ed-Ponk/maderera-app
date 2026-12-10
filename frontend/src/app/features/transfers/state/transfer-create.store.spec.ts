@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { Router } from '@angular/router';
@@ -9,10 +10,10 @@ import { Warehouse } from '../../../core/models/warehouse.models';
 
 describe('TransferCreateStore', () => {
   let store: TransferCreateStore;
-  let transfersServiceMock: jest.Mocked<Partial<TransfersService>>;
+  let transfersServiceMock: Mocked<Partial<TransfersService>>;
   let authStore: AuthStore;
-  let idempotencyServiceMock: jest.Mocked<Partial<IdempotencyService>>;
-  let routerMock: jest.Mocked<Partial<Router>>;
+  let idempotencyServiceMock: Mocked<Partial<IdempotencyService>>;
+  let routerMock: Mocked<Partial<Router>>;
 
   const mockWarehouses: Warehouse[] = [
     {
@@ -35,7 +36,7 @@ describe('TransferCreateStore', () => {
 
   beforeEach(() => {
     transfersServiceMock = {
-      dispatchTransfer: jest.fn().mockReturnValue(of({
+      dispatchTransfer: vi.fn().mockReturnValue(of({
         id: 'trf-new',
         dispatch_document_id: 'doc-9',
         origin_warehouse_id: 'wh-paita',
@@ -47,13 +48,13 @@ describe('TransferCreateStore', () => {
     };
 
     idempotencyServiceMock = {
-      generateKey: jest.fn().mockReturnValue('mock-uuid'),
-      getOrCreateKey: jest.fn().mockReturnValue('mock-idemp-key'),
-      renewKey: jest.fn().mockReturnValue('mock-renewed-key')
+      generateKey: vi.fn().mockReturnValue('mock-uuid'),
+      getOrCreateKey: vi.fn().mockReturnValue('mock-idemp-key'),
+      renewKey: vi.fn().mockReturnValue('mock-renewed-key')
     };
 
     routerMock = {
-      navigate: jest.fn()
+      navigate: vi.fn()
     };
 
     TestBed.configureTestingModule({

@@ -1,3 +1,4 @@
+import type { Mock } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
@@ -9,11 +10,11 @@ describe('UnregularizedPageComponent', () => {
   let component: UnregularizedPageComponent;
   let fixture: ComponentFixture<UnregularizedPageComponent>;
   let authStore: AuthStore;
-  let inventoryServiceMock: { getUnregularizedStock: jest.Mock };
+  let inventoryServiceMock: { getUnregularizedStock: Mock };
 
   beforeEach(() => {
     inventoryServiceMock = {
-      getUnregularizedStock: jest.fn().mockReturnValue(of({
+      getUnregularizedStock: vi.fn().mockReturnValue(of({
         items: [
           {
             warehouse_id: 'wh-1',

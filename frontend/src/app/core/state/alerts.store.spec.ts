@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
 import { AlertsStore } from './alerts.store';
@@ -7,7 +8,7 @@ import { Alert } from '../models/alerts.models';
 
 describe('AlertsStore', () => {
   let store: AlertsStore;
-  let alertsServiceMock: jest.Mocked<Partial<AlertsService>>;
+  let alertsServiceMock: Mocked<Partial<AlertsService>>;
   let authStore: AuthStore;
 
   const mockAlert: Alert = {
@@ -25,9 +26,9 @@ describe('AlertsStore', () => {
 
   beforeEach(() => {
     alertsServiceMock = {
-      getUnreadCount: jest.fn().mockReturnValue(of({ unread_count: 3 })),
-      listAlerts: jest.fn().mockReturnValue(of({ alerts: [mockAlert], total: 1 })),
-      resolveAlert: jest.fn().mockReturnValue(of({ message: 'Alerta resuelta' }))
+      getUnreadCount: vi.fn().mockReturnValue(of({ unread_count: 3 })),
+      listAlerts: vi.fn().mockReturnValue(of({ alerts: [mockAlert], total: 1 })),
+      resolveAlert: vi.fn().mockReturnValue(of({ message: 'Alerta resuelta' }))
     };
 
     TestBed.configureTestingModule({

@@ -8,10 +8,9 @@ import { Warehouse } from '../../core/models/warehouse.models';
 import { UserRole } from '../../core/models/auth.models';
 
 @Component({
-  selector: 'app-users',
-  standalone: true,
-  imports: [CommonModule, FormsModule],
-  template: `
+    selector: 'app-users',
+    imports: [CommonModule, FormsModule],
+    template: `
     <div class="page-header">
       <div>
         <h2 class="page-title">Administración de Usuarios</h2>
@@ -188,7 +187,7 @@ import { UserRole } from '../../core/models/auth.models';
       </div>
     }
   `,
-  styles: [`
+    styles: [`
     .page-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-4); margin-bottom: var(--space-5); }
     .page-title { margin: 0 0 var(--space-1) 0; font-size: var(--font-xl); color: var(--text-primary); font-weight: 700; }
     .page-subtitle { margin: 0; color: var(--text-tertiary); font-size: var(--font-base); }

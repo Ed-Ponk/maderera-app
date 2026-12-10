@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
@@ -12,12 +13,12 @@ describe('CutPageComponent', () => {
   let component: CutPageComponent;
   let fixture: ComponentFixture<CutPageComponent>;
   let authStore: AuthStore;
-  let inventoryServiceMock: jest.Mocked<Partial<InventoryService>>;
-  let catalogServiceMock: jest.Mocked<Partial<CatalogService>>;
+  let inventoryServiceMock: Mocked<Partial<InventoryService>>;
+  let catalogServiceMock: Mocked<Partial<CatalogService>>;
 
   beforeEach(() => {
     inventoryServiceMock = {
-      getStock: jest.fn().mockReturnValue(of([
+      getStock: vi.fn().mockReturnValue(of([
         {
           variant_id: 'v1',
           warehouse_id: 'wh-1',
@@ -25,12 +26,12 @@ describe('CutPageComponent', () => {
           updated_at: '2026-11-20T00:00:00Z'
         }
       ])),
-      registerCut: jest.fn().mockReturnValue(of({}))
+      registerCut: vi.fn().mockReturnValue(of({}))
     };
 
     catalogServiceMock = {
-      listProductTypes: jest.fn().mockReturnValue(of([])),
-      listVariants: jest.fn().mockReturnValue(of([]))
+      listProductTypes: vi.fn().mockReturnValue(of([])),
+      listVariants: vi.fn().mockReturnValue(of([]))
     };
 
     TestBed.configureTestingModule({

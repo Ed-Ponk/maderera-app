@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
 import { InitialImportStore } from './initial-import.store';
@@ -8,8 +9,8 @@ import { ConfirmImportResult, ValidateImportResult } from '../data-access/invent
 
 describe('InitialImportStore', () => {
   let store: InitialImportStore;
-  let importsServiceMock: jest.Mocked<Partial<ImportsService>>;
-  let idempotencyServiceMock: jest.Mocked<Partial<IdempotencyService>>;
+  let importsServiceMock: Mocked<Partial<ImportsService>>;
+  let idempotencyServiceMock: Mocked<Partial<IdempotencyService>>;
   let authStore: AuthStore;
 
   const mockFile = new File(['data'], 'test.xlsx', {
@@ -60,13 +61,13 @@ describe('InitialImportStore', () => {
 
   beforeEach(() => {
     importsServiceMock = {
-      downloadTemplate: jest.fn().mockReturnValue(of(new Blob(['bytes']))),
-      uploadBatch: jest.fn().mockReturnValue(of({ data: mockValidationSuccess })),
-      confirmBatch: jest.fn().mockReturnValue(of({ data: mockConfirmResult }))
+      downloadTemplate: vi.fn().mockReturnValue(of(new Blob(['bytes']))),
+      uploadBatch: vi.fn().mockReturnValue(of({ data: mockValidationSuccess })),
+      confirmBatch: vi.fn().mockReturnValue(of({ data: mockConfirmResult }))
     };
 
     idempotencyServiceMock = {
-      generateKey: jest.fn().mockReturnValue('idemp-import-1')
+      generateKey: vi.fn().mockReturnValue('idemp-import-1')
     };
 
     TestBed.configureTestingModule({
@@ -107,7 +108,7 @@ describe('InitialImportStore', () => {
   });
 
   it('mantiene el paso en upload si hay filas con error para mostrar diagnóstico', () => {
-    importsServiceMock.uploadBatch = jest.fn().mockReturnValue(of({ data: mockValidationError }));
+    importsServiceMock.uploadBatch = vi.fn().mockReturnValue(of({ data: mockValidationError }));
 
     store.setSelectedFile(mockFile);
     store.uploadAndValidate();

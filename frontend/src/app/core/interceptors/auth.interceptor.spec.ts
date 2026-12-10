@@ -1,3 +1,4 @@
+import type { Mock } from 'vitest';
 import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
@@ -12,8 +13,8 @@ describe('authInterceptor con la cadena real de interceptores', () => {
   let http: HttpClient;
   let httpMock: HttpTestingController;
   let store: AuthStore;
-  let broadcastMock: { onEvent: jest.Mock; notifyLogout: jest.Mock; notifySessionRevoked: jest.Mock };
-  let routerMock: { navigate: jest.Mock };
+  let broadcastMock: { onEvent: Mock; notifyLogout: Mock; notifySessionRevoked: Mock };
+  let routerMock: { navigate: Mock };
 
   const unauthorized = () => ({
     error: { code: 'unauthorized', message: 'Token expirado' }
@@ -33,11 +34,11 @@ describe('authInterceptor con la cadena real de interceptores', () => {
 
   beforeEach(() => {
     broadcastMock = {
-      onEvent: jest.fn().mockReturnValue(NEVER),
-      notifyLogout: jest.fn(),
-      notifySessionRevoked: jest.fn()
+      onEvent: vi.fn().mockReturnValue(NEVER),
+      notifyLogout: vi.fn(),
+      notifySessionRevoked: vi.fn()
     };
-    routerMock = { navigate: jest.fn() };
+    routerMock = { navigate: vi.fn() };
 
     TestBed.configureTestingModule({
       providers: [
@@ -208,6 +209,9 @@ describe('authInterceptor con la cadena real de interceptores', () => {
     refreshes[0].flush(unauthorized(), { status: 401, statusText: 'Unauthorized' });
 
     expect(errors).toHaveLength(2);
+    expect((errors[0] as { status?: number; code?: string }).status).toBe(401);
+    expect((errors[0] as { status?: number; code?: string }).code).toBe('unauthorized');
+    expect((errors[1] as { status?: number; code?: string }).code).toBe('unauthorized');
     expect(httpMock.match('/api/v1/resource-1')).toHaveLength(0);
     expect(httpMock.match('/api/v1/resource-2')).toHaveLength(0);
     expect(store.isAuthenticated()).toBe(false);
@@ -230,7 +234,30 @@ describe('authInterceptor con la cadena real de interceptores', () => {
     );
 
     expect(errors).toHaveLength(2);
-    expect((errors[0] as { status?: number }).status).toBe(503);
+    expect((errors[0] as { status?: number; code?: string }).status).toBe(503);
+    expect((errors[0] as { status?: number; code?: string }).code).toBe('service_degraded');
+    expect(store.accessToken()).toBe('expired-token');
+    expect(broadcastMock.notifySessionRevoked).not.toHaveBeenCalled();
+    expect(httpMock.match('/api/v1/resource-1')).toHaveLength(0);
+    expect(httpMock.match('/api/v1/resource-2')).toHaveLength(0);
+  });
+
+  it('no cierra la sesión ni reintenta ante un error de red del refresh', () => {
+    const errors: unknown[] = [];
+    http.get('/api/v1/resource-1').subscribe({ error: (error) => errors.push(error) });
+    http.get('/api/v1/resource-2').subscribe({ error: (error) => errors.push(error) });
+
+    httpMock.expectOne('/api/v1/resource-1').flush(unauthorized(), { status: 401, statusText: 'Unauthorized' });
+    httpMock.expectOne('/api/v1/resource-2').flush(unauthorized(), { status: 401, statusText: 'Unauthorized' });
+
+    const refreshes = httpMock.match('/api/v1/auth/refresh');
+    expect(refreshes).toHaveLength(1);
+    refreshes[0].error(new ProgressEvent('error'));
+
+    expect(errors).toHaveLength(2);
+    expect((errors[0] as { status?: number; code?: string }).status).toBe(0);
+    expect((errors[0] as { status?: number; code?: string }).code).toBe('network_error');
+    expect((errors[1] as { status?: number; code?: string }).code).toBe('network_error');
     expect(store.accessToken()).toBe('expired-token');
     expect(broadcastMock.notifySessionRevoked).not.toHaveBeenCalled();
     expect(httpMock.match('/api/v1/resource-1')).toHaveLength(0);

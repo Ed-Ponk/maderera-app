@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { PriceModalComponent } from './price-modal.component';
@@ -8,7 +9,7 @@ import { Warehouse } from '../../../../core/models/warehouse.models';
 describe('PriceModalComponent', () => {
   let component: PriceModalComponent;
   let fixture: ComponentFixture<PriceModalComponent>;
-  let catalogServiceMock: jest.Mocked<Partial<CatalogService>>;
+  let catalogServiceMock: Mocked<Partial<CatalogService>>;
 
   const mockVariant: Variant = {
     id: 'var-1',
@@ -30,7 +31,7 @@ describe('PriceModalComponent', () => {
 
   beforeEach(() => {
     catalogServiceMock = {
-      setVariantPrice: jest.fn().mockReturnValue(of({ message: 'precio actualizado exitosamente' }))
+      setVariantPrice: vi.fn().mockReturnValue(of({ message: 'precio actualizado exitosamente' }))
     };
 
     TestBed.configureTestingModule({
@@ -66,7 +67,7 @@ describe('PriceModalComponent', () => {
   });
 
   it('envía precio al servicio y emite evento saved', () => {
-    const savedSpy = jest.spyOn(component.saved, 'emit');
+    const savedSpy = vi.spyOn(component.saved, 'emit');
 
     component.form.patchValue({
       warehouse_id: 'wh-2',

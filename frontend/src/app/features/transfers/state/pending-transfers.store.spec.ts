@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
 import { PendingTransfersStore } from './pending-transfers.store';
@@ -8,9 +9,9 @@ import { Transfer } from '../data-access/transfers.models';
 
 describe('PendingTransfersStore', () => {
   let store: PendingTransfersStore;
-  let transfersServiceMock: jest.Mocked<Partial<TransfersService>>;
+  let transfersServiceMock: Mocked<Partial<TransfersService>>;
   let authStore: AuthStore;
-  let idempotencyServiceMock: jest.Mocked<Partial<IdempotencyService>>;
+  let idempotencyServiceMock: Mocked<Partial<IdempotencyService>>;
 
   const mockTransfers: Transfer[] = [
     {
@@ -36,14 +37,14 @@ describe('PendingTransfersStore', () => {
 
   beforeEach(() => {
     transfersServiceMock = {
-      getTransfers: jest.fn().mockReturnValue(of(mockTransfers)),
-      cancelTransfer: jest.fn().mockReturnValue(of(mockTransfers[0]))
+      getTransfers: vi.fn().mockReturnValue(of(mockTransfers)),
+      cancelTransfer: vi.fn().mockReturnValue(of(mockTransfers[0]))
     };
 
     idempotencyServiceMock = {
-      generateKey: jest.fn().mockReturnValue('mock-uuid'),
-      getOrCreateKey: jest.fn().mockReturnValue('mock-idemp-key'),
-      renewKey: jest.fn().mockReturnValue('mock-renewed-key')
+      generateKey: vi.fn().mockReturnValue('mock-uuid'),
+      getOrCreateKey: vi.fn().mockReturnValue('mock-idemp-key'),
+      renewKey: vi.fn().mockReturnValue('mock-renewed-key')
     };
 
     TestBed.configureTestingModule({

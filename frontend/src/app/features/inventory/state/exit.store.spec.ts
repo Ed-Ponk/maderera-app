@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { ExitStore } from './exit.store';
@@ -7,17 +8,17 @@ import { AuthStore } from '../../../core/state/auth.store';
 
 describe('ExitStore', () => {
   let store: ExitStore;
-  let inventoryServiceMock: jest.Mocked<Partial<InventoryService>>;
-  let idempotencyServiceMock: jest.Mocked<Partial<IdempotencyService>>;
+  let inventoryServiceMock: Mocked<Partial<InventoryService>>;
+  let idempotencyServiceMock: Mocked<Partial<IdempotencyService>>;
   let authStore: AuthStore;
 
   beforeEach(() => {
     idempotencyServiceMock = {
-      generateKey: jest.fn().mockReturnValue('exit-idemp-key')
+      generateKey: vi.fn().mockReturnValue('exit-idemp-key')
     };
 
     inventoryServiceMock = {
-      registerExit: jest.fn().mockReturnValue(of({ document_id: 'doc-exit', warehouse_id: 'wh-1', status: 'completed', created_at: '' }))
+      registerExit: vi.fn().mockReturnValue(of({ document_id: 'doc-exit', warehouse_id: 'wh-1', status: 'completed', created_at: '' }))
     };
 
     TestBed.configureTestingModule({

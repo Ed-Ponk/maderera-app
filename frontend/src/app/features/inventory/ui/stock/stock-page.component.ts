@@ -5,11 +5,10 @@ import { StockStore } from '../../state/stock.store';
 import { AuthStore } from '../../../../core/state/auth.store';
 
 @Component({
-  selector: 'app-stock-page',
-  standalone: true,
-  imports: [CommonModule, RouterModule],
-  providers: [StockStore],
-  template: `
+    selector: 'app-stock-page',
+    imports: [CommonModule, RouterModule],
+    providers: [StockStore],
+    template: `
     <div class="min-h-screen bg-gray-50 pb-20">
       <!-- Header Mobile-First -->
       <header class="sticky top-0 z-30 bg-white border-b border-gray-200 px-4 py-3 shadow-sm">

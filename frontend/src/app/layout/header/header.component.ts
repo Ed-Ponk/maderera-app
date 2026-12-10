@@ -8,10 +8,9 @@ import { AlertsStore } from '../../core/state/alerts.store';
 import { Warehouse } from '../../core/models/warehouse.models';
 
 @Component({
-  selector: 'app-header',
-  standalone: true,
-  imports: [CommonModule, RouterModule],
-  template: `
+    selector: 'app-header',
+    imports: [CommonModule, RouterModule],
+    template: `
     <header class="app-header">
       <div class="header-inner">
         <!-- Brand -->
@@ -124,7 +123,7 @@ import { Warehouse } from '../../core/models/warehouse.models';
       }
     </header>
   `,
-  styles: [`
+    styles: [`
     /* ---- Header Bar ---- */
     .app-header {
       background: var(--header-bg);

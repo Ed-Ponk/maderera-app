@@ -5,10 +5,9 @@ import { WarehouseService } from '../../core/services/warehouse.service';
 import { Warehouse } from '../../core/models/warehouse.models';
 
 @Component({
-  selector: 'app-warehouses',
-  standalone: true,
-  imports: [CommonModule, FormsModule],
-  template: `
+    selector: 'app-warehouses',
+    imports: [CommonModule, FormsModule],
+    template: `
     <div class="page-header">
       <div>
         <h2 class="page-title">Administración de Sedes</h2>
@@ -123,7 +122,7 @@ import { Warehouse } from '../../core/models/warehouse.models';
       </div>
     }
   `,
-  styles: [`
+    styles: [`
     .page-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-4); margin-bottom: var(--space-5); }
     .page-title { margin: 0 0 var(--space-1) 0; font-size: var(--font-xl); color: var(--text-primary); font-weight: 700; }
     .page-subtitle { margin: 0; color: var(--text-tertiary); font-size: var(--font-base); }

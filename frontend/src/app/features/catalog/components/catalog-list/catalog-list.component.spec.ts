@@ -34,10 +34,10 @@ describe('CatalogListComponent', () => {
 
   beforeEach(() => {
     const catalogServiceMock = {
-      listProductTypes: jest.fn().mockReturnValue(of(mockTypes)),
-      listAttributeDefinitions: jest.fn().mockReturnValue(of([])),
-      listProducts: jest.fn().mockReturnValue(of([])),
-      listVariants: jest.fn().mockReturnValue(of(mockVariants))
+      listProductTypes: vi.fn().mockReturnValue(of(mockTypes)),
+      listAttributeDefinitions: vi.fn().mockReturnValue(of([])),
+      listProducts: vi.fn().mockReturnValue(of([])),
+      listVariants: vi.fn().mockReturnValue(of(mockVariants))
     };
 
     TestBed.configureTestingModule({
@@ -76,7 +76,7 @@ describe('CatalogListComponent', () => {
   });
 
   it('aplica debounceTime de 300ms sobre el input de búsqueda táctil en celular', fakeAsync(() => {
-    const spy = jest.spyOn(catalogStore, 'setSearchTerm');
+    const spy = vi.spyOn(catalogStore, 'setSearchTerm');
 
     // Simular escritura rápida de usuario en el input móvil
     component.onSearchInput({ target: { value: 't' } } as any);

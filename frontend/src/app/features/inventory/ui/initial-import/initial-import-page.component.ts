@@ -5,11 +5,10 @@ import { RouterModule } from '@angular/router';
 import { InitialImportStore } from '../../state/initial-import.store';
 
 @Component({
-  selector: 'app-initial-import-page',
-  standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule],
-  providers: [InitialImportStore],
-  template: `
+    selector: 'app-initial-import-page',
+    imports: [CommonModule, FormsModule, RouterModule],
+    providers: [InitialImportStore],
+    template: `
     <div class="min-h-screen bg-gray-50 pb-20">
       <!-- Header Mobile-First -->
       <header class="sticky top-0 z-30 bg-white border-b border-gray-200 px-4 py-3 flex items-center justify-between shadow-sm">

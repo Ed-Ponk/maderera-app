@@ -4,10 +4,9 @@ import { HealthService } from '../../core/http/health.service';
 import { AuthStore } from '../../core/state/auth.store';
 
 @Component({
-  selector: 'app-health',
-  standalone: true,
-  imports: [CommonModule],
-  template: `
+    selector: 'app-health',
+    imports: [CommonModule],
+    template: `
     <!-- Page Header -->
     <div class="page-header">
       <div>
@@ -123,7 +122,7 @@ import { AuthStore } from '../../core/state/auth.store';
       }
     </button>
   `,
-  styles: [`
+    styles: [`
     /* ---- Page Header ---- */
     .page-header {
       display: flex;

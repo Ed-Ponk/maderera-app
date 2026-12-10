@@ -14,12 +14,12 @@ describe('EntryPageComponent', () => {
 
   beforeEach(() => {
     const inventoryServiceMock = {
-      registerIngress: jest.fn().mockReturnValue(of({ document_id: 'doc-1', warehouse_id: 'wh-1', status: 'completed', created_at: '' }))
+      registerIngress: vi.fn().mockReturnValue(of({ document_id: 'doc-1', warehouse_id: 'wh-1', status: 'completed', created_at: '' }))
     };
 
     const catalogServiceMock = {
-      listProductTypes: jest.fn().mockReturnValue(of([])),
-      listVariants: jest.fn().mockReturnValue(of([]))
+      listProductTypes: vi.fn().mockReturnValue(of([])),
+      listVariants: vi.fn().mockReturnValue(of([]))
     };
 
     TestBed.configureTestingModule({

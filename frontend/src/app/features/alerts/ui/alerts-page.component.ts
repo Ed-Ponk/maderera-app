@@ -7,10 +7,9 @@ import { AuthStore } from '../../../core/state/auth.store';
 import { Alert } from '../../../core/models/alerts.models';
 
 @Component({
-  selector: 'app-alerts-page',
-  standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule],
-  template: `
+    selector: 'app-alerts-page',
+    imports: [CommonModule, FormsModule, RouterModule],
+    template: `
     <!-- Page Header -->
     <div class="page-header">
       <div class="page-header-text">
@@ -157,7 +156,7 @@ import { Alert } from '../../../core/models/alerts.models';
       }
     </div>
   `,
-  styles: [`
+    styles: [`
     .page-header {
       display: flex;
       flex-wrap: wrap;

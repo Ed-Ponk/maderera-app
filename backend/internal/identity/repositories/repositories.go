@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maderera/backend/internal/identity/domain"
+	"maderera/backend/platform/httpx/middleware"
 	"time"
 
 	"github.com/google/uuid"
@@ -11,9 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"maderera/backend/internal/identity/domain"
 	apperrors "maderera/backend/platform/errors"
-	"maderera/backend/platform/httpx/middleware"
 )
 
 type DBTX interface {
@@ -155,7 +155,8 @@ func (r *pgxUserRepository) Create(ctx context.Context, u *domain.User) error {
 		INSERT INTO users (id, email, full_name, password_hash, role_id, is_active, must_change_password, token_version)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 	`
-	_, err := r.pool.Exec(ctx, query,
+	_, err := r.pool.Exec(
+		ctx, query,
 		u.ID, u.Email, u.FullName, u.PasswordHash, u.RoleID,
 		u.IsActive, u.MustChangePassword, u.TokenVersion,
 	)
@@ -663,6 +664,7 @@ type RefreshTokenRepository interface {
 	RevokeAllForUser(ctx context.Context, userID uuid.UUID) error
 	RevokeAllForUserWithTx(ctx context.Context, tx DBTX, userID uuid.UUID) error
 	GetLatestActiveChildInFamily(ctx context.Context, tx DBTX, familyID uuid.UUID) (*domain.RefreshToken, error)
+	RevokeFamilyByTokenHash(ctx context.Context, tokenHash string) error
 }
 
 type pgxRefreshTokenRepository struct {
@@ -685,7 +687,8 @@ func (r *pgxRefreshTokenRepository) CreateWithTx(ctx context.Context, tx DBTX, t
 		INSERT INTO refresh_tokens (id, family_id, user_id, token_hash, is_used, is_revoked, expires_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 	`
-	_, err := tx.Exec(ctx, query,
+	_, err := tx.Exec(
+		ctx, query,
 		token.ID, token.FamilyID, token.UserID, token.TokenHash,
 		token.IsUsed, token.IsRevoked, token.ExpiresAt,
 	)
@@ -783,4 +786,28 @@ func (r *pgxRefreshTokenRepository) GetLatestActiveChildInFamily(ctx context.Con
 		return nil, fmt.Errorf("error obteniendo token hijo activo: %w", err)
 	}
 	return &t, nil
+}
+
+func (r *pgxRefreshTokenRepository) RevokeFamilyByTokenHash(
+	ctx context.Context,
+	tokenHash string,
+) error {
+	const query = `
+        UPDATE refresh_tokens
+        SET is_revoked = TRUE
+        WHERE family_id = (
+            SELECT family_id
+            FROM refresh_tokens
+            WHERE token_hash = $1
+            LIMIT 1
+        )
+        AND is_revoked = FALSE
+    `
+
+	_, err := r.pool.Exec(ctx, query, tokenHash)
+	if err != nil {
+		return fmt.Errorf("revoke refresh token family by hash: %w", err)
+	}
+
+	return nil
 }

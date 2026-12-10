@@ -6,11 +6,10 @@ import { EntryStore } from '../../state/entry.store';
 import { SelectedVariantPayload, VariantPickerModalComponent } from '../components/variant-picker-modal.component';
 
 @Component({
-  selector: 'app-entry-page',
-  standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, VariantPickerModalComponent],
-  providers: [EntryStore],
-  template: `
+    selector: 'app-entry-page',
+    imports: [CommonModule, FormsModule, RouterModule, VariantPickerModalComponent],
+    providers: [EntryStore],
+    template: `
     <div class="min-h-screen bg-gray-50 pb-28">
       <!-- Header -->
       <header class="sticky top-0 z-30 bg-white border-b border-gray-200 px-4 py-3 flex items-center justify-between shadow-sm">

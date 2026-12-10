@@ -3,10 +3,9 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 
 @Component({
-  selector: 'app-revert-modal',
-  standalone: true,
-  imports: [CommonModule, FormsModule],
-  template: `
+    selector: 'app-revert-modal',
+    imports: [CommonModule, FormsModule],
+    template: `
     <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
       <div class="w-full max-w-md bg-white rounded-2xl p-5 shadow-2xl">
         <div class="flex items-center justify-between pb-3 border-b border-gray-100">

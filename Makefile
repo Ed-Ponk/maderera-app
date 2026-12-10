@@ -10,8 +10,8 @@ endif
 
 ifneq (,$(wildcard /home/linuxbrew/.linuxbrew/bin/go))
     export PATH := /home/linuxbrew/.linuxbrew/bin:$(PATH)
-else ifneq (,$(wildcard /home/linuxbrew/.linuxbrew/Cellar/go/1.26.3/libexec/bin/go))
-    export PATH := /home/linuxbrew/.linuxbrew/Cellar/go/1.26.3/libexec/bin:$(PATH)
+else ifneq (,$(wildcard /home/linuxbrew/.linuxbrew/Cellar/go/1.26.11/libexec/bin/go))
+    export PATH := /home/linuxbrew/.linuxbrew/Cellar/go/1.26.11/libexec/bin:$(PATH)
 endif
 
 # Paralelismo de paquetes en go test (-p N).

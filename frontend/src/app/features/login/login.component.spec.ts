@@ -1,3 +1,4 @@
+import type { Mock } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of, throwError } from 'rxjs';
@@ -7,11 +8,11 @@ import { AuthService } from '../../core/services/auth.service';
 describe('LoginComponent - Manejo de Errores y Validación con TestBed', () => {
   let component: LoginComponent;
   let fixture: ComponentFixture<LoginComponent>;
-  let authServiceMock: { login: jest.Mock };
+  let authServiceMock: { login: Mock };
 
   beforeEach(async () => {
     authServiceMock = {
-      login: jest.fn().mockReturnValue(of({ access_token: 'fake-token' }))
+      login: vi.fn().mockReturnValue(of({ access_token: 'fake-token' }))
     };
 
     await TestBed.configureTestingModule({

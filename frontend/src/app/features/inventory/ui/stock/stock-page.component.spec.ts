@@ -12,8 +12,8 @@ describe('StockPageComponent', () => {
 
   beforeEach(() => {
     const inventoryServiceMock = {
-      getStock: jest.fn().mockReturnValue(of([])),
-      getConsolidatedStock: jest.fn().mockReturnValue(of([]))
+      getStock: vi.fn().mockReturnValue(of([])),
+      getConsolidatedStock: vi.fn().mockReturnValue(of([]))
     };
 
     TestBed.configureTestingModule({

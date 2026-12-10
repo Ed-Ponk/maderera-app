@@ -1,7 +1,9 @@
 package identity_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -161,6 +163,27 @@ func TestAuth_LoginRace_ChangePasswordRevokesSessionCreatedFromStalePassword(t *
 	env.Router.ServeHTTP(recProtected, reqProtected)
 	if recProtected.Code != http.StatusUnauthorized {
 		t.Fatalf("la sesion creada con clave obsoleta debio quedar invalidada, obtuvo %d: %s", recProtected.Code, recProtected.Body.String())
+	}
+
+	var refreshRevoked bool
+	if err := env.Pool.QueryRow(env.Ctx,
+		"SELECT is_revoked FROM refresh_tokens WHERE token_hash = $1",
+		usecases.HashTokenString(loginOut.RawRefreshToken),
+	).Scan(&refreshRevoked); err != nil {
+		t.Fatalf("error consultando estado del refresh token generado en login: %v", err)
+	}
+	if !refreshRevoked {
+		t.Fatalf("el refresh token generado con la clave obsoleta debio quedar revocado por el cambio concurrente")
+	}
+
+	refreshBody, _ := json.Marshal(map[string]string{"refresh_token": loginOut.RawRefreshToken})
+	reqStaleRefresh := httptest.NewRequest(http.MethodPost, "/api/v1/auth/refresh", bytes.NewReader(refreshBody))
+	reqStaleRefresh.Header.Set("Content-Type", "application/json")
+	reqStaleRefresh.Header.Set("Origin", "http://localhost:4200")
+	recStaleRefresh := httptest.NewRecorder()
+	env.Router.ServeHTTP(recStaleRefresh, reqStaleRefresh)
+	if recStaleRefresh.Code != http.StatusUnauthorized {
+		t.Fatalf("el refresh token de la sesion previa al cambio debio ser rechazado con 401, obtuvo %d: %s", recStaleRefresh.Code, recStaleRefresh.Body.String())
 	}
 }
 

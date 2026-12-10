@@ -1,3 +1,4 @@
+import type { Mock } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
@@ -13,18 +14,18 @@ describe('HeaderComponent', () => {
   let fixture: ComponentFixture<HeaderComponent>;
   let authStore: AuthStore;
   let alertsStore: AlertsStore;
-  let authServiceMock: { logout: jest.Mock };
-  let alertsServiceMock: { getUnreadCount: jest.Mock; listAlerts: jest.Mock; resolveAlert: jest.Mock };
+  let authServiceMock: { logout: Mock };
+  let alertsServiceMock: { getUnreadCount: Mock; listAlerts: Mock; resolveAlert: Mock };
 
   beforeEach(() => {
     authServiceMock = {
-      logout: jest.fn().mockReturnValue(of({}))
+      logout: vi.fn().mockReturnValue(of({}))
     };
 
     alertsServiceMock = {
-      getUnreadCount: jest.fn().mockReturnValue(of({ unread_count: 4 })),
-      listAlerts: jest.fn().mockReturnValue(of({ alerts: [], total: 0 })),
-      resolveAlert: jest.fn().mockReturnValue(of({ message: 'ok' }))
+      getUnreadCount: vi.fn().mockReturnValue(of({ unread_count: 4 })),
+      listAlerts: vi.fn().mockReturnValue(of({ alerts: [], total: 0 })),
+      resolveAlert: vi.fn().mockReturnValue(of({ message: 'ok' }))
     };
 
     TestBed.configureTestingModule({

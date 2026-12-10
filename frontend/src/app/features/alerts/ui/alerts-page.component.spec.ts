@@ -1,3 +1,4 @@
+import type { Mock } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
@@ -11,7 +12,7 @@ describe('AlertsPageComponent', () => {
   let component: AlertsPageComponent;
   let fixture: ComponentFixture<AlertsPageComponent>;
   let alertsStore: AlertsStore;
-  let alertsServiceMock: { getUnreadCount: jest.Mock; listAlerts: jest.Mock; resolveAlert: jest.Mock };
+  let alertsServiceMock: { getUnreadCount: Mock; listAlerts: Mock; resolveAlert: Mock };
 
   const mockAlert: Alert = {
     id: 'alt-1',
@@ -28,9 +29,9 @@ describe('AlertsPageComponent', () => {
 
   beforeEach(() => {
     alertsServiceMock = {
-      getUnreadCount: jest.fn().mockReturnValue(of({ unread_count: 1 })),
-      listAlerts: jest.fn().mockReturnValue(of({ alerts: [mockAlert], total: 1 })),
-      resolveAlert: jest.fn().mockReturnValue(of({ message: 'ok' }))
+      getUnreadCount: vi.fn().mockReturnValue(of({ unread_count: 1 })),
+      listAlerts: vi.fn().mockReturnValue(of({ alerts: [mockAlert], total: 1 })),
+      resolveAlert: vi.fn().mockReturnValue(of({ message: 'ok' }))
     };
 
     TestBed.configureTestingModule({
